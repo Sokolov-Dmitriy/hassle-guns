@@ -27,9 +27,9 @@ std::vector<uint8_t> MakePngHeader(uint32_t w, uint32_t h)
     return b;
 }
 
-std::string SampleCatalogJson()
+std::string SampleCatalogJson(bool withSkins)
 {
-    return R"({
+    std::string s = R"({
       "version": 1,
       "atlas_crosshairs": {
         "file": "atlas_crosshairs.png",
@@ -57,8 +57,26 @@ std::string SampleCatalogJson()
       ],
       "sniper": [
         {"id": "01", "name": "Classic Mil-Dot", "file": "sniper/01_classic_mildot.png", "idx": 0}
-      ]
-    })";
+      ])";
+    if (withSkins) {
+        s += R"(,
+      "atlas_skins": {
+        "file": "atlas_skins.png",
+        "cols": 6,
+        "rows": 4,
+        "cell_w": 112,
+        "cell_h": 112,
+        "width": 672,
+        "height": 448,
+        "sha256": "deadbeef"
+      },
+      "skins": [
+        {"id": "01", "name": "Gold Carbon", "file": "skins/01_gold_carbon.png", "idx": 0},
+        {"id": "04", "name": "Asiimov", "file": "skins/04_asiimov.png", "idx": 3}
+      ])";
+    }
+    s += "}";
+    return s;
 }
 
 } // namespace
@@ -67,8 +85,10 @@ TEST_CASE("path safety and asset URL construction")
 {
     CHECK(wsguns::IsSafeAssetRelPath("catalog.json"));
     CHECK(wsguns::IsSafeAssetRelPath("atlas_crosshairs.png"));
+    CHECK(wsguns::IsSafeAssetRelPath("atlas_skins.png"));
     CHECK(wsguns::IsSafeAssetRelPath("crosshairs/549.png"));
     CHECK(wsguns::IsSafeAssetRelPath("sniper/01_classic_mildot.png"));
+    CHECK(wsguns::IsSafeAssetRelPath("skins/01_gold_carbon.png"));
 
     CHECK_FALSE(wsguns::IsSafeAssetRelPath(""));
     CHECK_FALSE(wsguns::IsSafeAssetRelPath("/crosshairs/549.png"));
@@ -79,7 +99,7 @@ TEST_CASE("path safety and asset URL construction")
     CHECK_FALSE(wsguns::IsSafeAssetRelPath("C:/evil.png"));
 
     CHECK(wsguns::BuildAssetUrl("crosshairs/549.png") ==
-          "https://raw.githubusercontent.com/Sokolov-Dmitriy/hassle-guns/main/assets/crosshairs/549.png");
+          "https://raw.githubusercontent.com/Sokolov-Dmitriy/hassle-guns/master/assets/crosshairs/549.png");
     CHECK(wsguns::BuildAssetUrl("../bad.png").empty());
 }
 
@@ -103,7 +123,7 @@ TEST_CASE("PNG validation and Base64 encoding")
     CHECK(wsguns::Base64Encode("M", 1) == "TQ==");
 }
 
-TEST_CASE("slot ids, size clamping, weapon map and favorites")
+TEST_CASE("slot ids, skin weapons, maps and favorites")
 {
     CHECK(wsguns::IsKnownSlotId("default"));
     CHECK(wsguns::IsKnownSlotId("kill"));
@@ -111,6 +131,14 @@ TEST_CASE("slot ids, size clamping, weapon map and favorites")
     CHECK(wsguns::IsKnownSlotId("24"));
     CHECK_FALSE(wsguns::IsKnownSlotId("999"));
     CHECK_FALSE(wsguns::IsWeaponSlotId("default"));
+
+    CHECK(wsguns::IsSkinWeaponName("desert_eagle"));
+    CHECK(wsguns::IsSkinWeaponName("ak47"));
+    CHECK(wsguns::IsSkinWeaponName("katana"));
+    CHECK_FALSE(wsguns::IsSkinWeaponName("rpg"));
+
+    CHECK(wsguns::SanitizeMode("skins") == "skins");
+    CHECK(wsguns::SanitizeMode("other") == "xhair");
 
     CHECK(wsguns::SanitizeSizePx(16) == 16);
     CHECK(wsguns::SanitizeSizePx(15) == wsguns::kDefaultSizePx);
@@ -123,6 +151,12 @@ TEST_CASE("slot ids, size clamping, weapon map and favorites")
     CHECK(wmap.at("30") == "278");
     CHECK(wsguns::SerializeWeaponMap(wmap) == "24:549,30:278");
 
+    const auto smap = wsguns::ParseSkinMap("desert_eagle:01,unknown:02,ak47:bad/id,m4:04");
+    REQUIRE(smap.size() == 2u);
+    CHECK(smap.at("desert_eagle") == "01");
+    CHECK(smap.at("m4") == "04");
+    CHECK(wsguns::SerializeSkinMap(smap) == "desert_eagle:01,m4:04");
+
     auto favs = wsguns::ParseFavorites("549,278,549,bad/id,100");
     REQUIRE(favs.size() == 3u);
     CHECK(wsguns::SerializeFavorites(favs) == "549,278,100");
@@ -132,18 +166,32 @@ TEST_CASE("slot ids, size clamping, weapon map and favorites")
     CHECK(wsguns::SerializeFavorites(favs) == "549,100,01");
 }
 
-TEST_CASE("catalog JSON parsing and JS builders stay within host limits")
+TEST_CASE("catalog JSON parsing (with and without skins) and JS builders")
 {
-    wsguns::GunsCatalog cat;
     std::string err;
-    REQUIRE(wsguns::ParseCatalogJson(SampleCatalogJson(), cat, &err));
+
+    // Legacy catalog without skins still parses cleanly.
+    wsguns::GunsCatalog legacy;
+    REQUIRE(wsguns::ParseCatalogJson(SampleCatalogJson(false), legacy, &err));
+    CHECK_FALSE(legacy.hasSkins);
+    CHECK(legacy.skins.empty());
+
+    // Extended catalog with skins.
+    wsguns::GunsCatalog cat;
+    REQUIRE(wsguns::ParseCatalogJson(SampleCatalogJson(true), cat, &err));
     CHECK(cat.version == 1);
     CHECK(cat.atlasCrosshairs.cols == 26);
     CHECK(cat.atlasSniper.cellW == 160);
+    CHECK(cat.hasSkins);
+    CHECK(cat.atlasSkins.cols == 6);
+    CHECK(cat.atlasSkins.cellW == 112);
     REQUIRE(wsguns::FindCrosshair(cat, "549") != nullptr);
     CHECK(wsguns::FindCrosshair(cat, "549")->file == "crosshairs/549.png");
     REQUIRE(wsguns::FindSniper(cat, "01") != nullptr);
     CHECK(wsguns::FindSniper(cat, "01")->name == "Classic Mil-Dot");
+    REQUIRE(wsguns::FindSkin(cat, "04") != nullptr);
+    CHECK(wsguns::FindSkin(cat, "04")->name == "Asiimov");
+    CHECK(wsguns::FindSkin(cat, "04")->file == "skins/04_asiimov.png");
 
     wsguns::GunsCatalog bad;
     CHECK_FALSE(wsguns::ParseCatalogJson(R"({"version":2})", bad, &err));
@@ -163,19 +211,23 @@ TEST_CASE("catalog JSON parsing and JS builders stay within host limits")
     const std::string catJs = wsguns::BuildCatalogScript(cat);
     CHECK(catJs.size() < wsguns::kMaxUiPayloadBytes);
     CHECK(catJs.find("\"549\"") != std::string::npos);
+    CHECK(catJs.find("\"Asiimov\"") != std::string::npos);
 
     std::string bigB64(wsguns::kAtlasChunkBytes * 2u + 123u, 'A');
-    const auto chunks = wsguns::BuildAtlasChunkScripts("ch", bigB64);
+    const auto chunks = wsguns::BuildAtlasChunkScripts("sk", bigB64);
     REQUIRE(chunks.size() == 3u);
     for (const auto& c : chunks) {
         CHECK(c.size() < wsguns::kMaxUiPayloadBytes);
     }
 
     wsguns::UiStateSnapshot snap;
+    snap.mode = "skins";
     snap.slotDefault = "549";
     snap.slotWeapons["24"] = "100";
+    snap.skinMap["desert_eagle"] = "01";
+    snap.cachedSkins = {"01"};
     snap.favorites = {"549"};
     const std::string stJs = wsguns::BuildStateScript(snap);
     CHECK(stJs.size() < wsguns::kMaxUiPayloadBytes);
-    CHECK(stJs.find("\"549\"") != std::string::npos);
+    CHECK(stJs.find("\"desert_eagle\":\"01\"") != std::string::npos);
 }

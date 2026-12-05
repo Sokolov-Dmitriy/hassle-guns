@@ -35,35 +35,61 @@ struct SlotApplyReq {
     std::string slotName;
 };
 
+struct SkinApplyReq {
+    std::string weaponName;
+    std::string skinId;
+    std::string relFile;
+};
+
+enum class AtlasSendState {
+    NotQueued = 0,
+    Queued = 1,
+    Sent = 2,
+};
+
+struct QueuedAtlasChunk {
+    char kind = 0; // 'c', 's', 'k'
+    bool isLast = false;
+    std::string script;
+};
+
 struct PluginState {
     fs::path dataDir;
     bool settingsPageRegistered = false;
     bool settingsOpen = false;
 
+    std::string mode = "xhair";
     bool enabled = true;
+    bool skinsEnabled = true;
     int sizePx = wsguns::kDefaultSizePx;
     std::string bg = "dark";
     std::string activeSlot = "default";
+    std::string activeSkinWeapon = "desert_eagle";
     std::string filter = "all";
     int page = 0;
+    int skinPage = 0;
     std::string statusText = "Готово";
 
     std::string slotDefault;
     std::string slotKill;
     std::string slotSniper;
     std::map<std::string, std::string> slotWeapons;
+    std::map<std::string, std::string> skinMap;
     std::vector<std::string> favorites;
 
     wsguns::GunsCatalog catalog;
     bool catalogLoaded = false;
     std::string chAtlasB64;
     std::string snAtlasB64;
+    std::string skAtlasB64;
     bool fetchingCatalog = false;
 
     bool catSentToJs = false;
-    bool chSentToJs = false;
-    bool snSentToJs = false;
-    std::deque<std::string> pendingAtlasScripts;
+    AtlasSendState chSendState = AtlasSendState::NotQueued;
+    AtlasSendState snSendState = AtlasSendState::NotQueued;
+    AtlasSendState skSendState = AtlasSendState::NotQueued;
+    bool atlasTimerRunning = false;
+    std::deque<QueuedAtlasChunk> pendingAtlasScripts;
     std::unordered_set<std::string> inFlightItems;
 };
 
@@ -215,21 +241,27 @@ fs::path CachePathForRel(const fs::path& dataDir, std::string_view rel)
 wsguns::UiStateSnapshot MakeSnapshotLocked()
 {
     wsguns::UiStateSnapshot snap;
+    snap.mode = g_st.mode;
     snap.enabled = g_st.enabled;
+    snap.skinsEnabled = g_st.skinsEnabled;
     snap.sizePx = g_st.sizePx;
     snap.bg = g_st.bg;
     snap.activeSlot = g_st.activeSlot;
+    snap.activeSkinWeapon = g_st.activeSkinWeapon;
     snap.filter = g_st.filter;
     snap.page = g_st.page;
+    snap.skinPage = g_st.skinPage;
     snap.statusText = g_st.statusText;
     snap.slotDefault = g_st.slotDefault;
     snap.slotKill = g_st.slotKill;
     snap.slotSniper = g_st.slotSniper;
     snap.slotWeapons = g_st.slotWeapons;
+    snap.skinMap = g_st.skinMap;
     snap.favorites = g_st.favorites;
     snap.catalogLoaded = g_st.catalogLoaded;
     snap.atlasCrosshairsReady = !g_st.chAtlasB64.empty();
     snap.atlasSniperReady = !g_st.snAtlasB64.empty();
+    snap.atlasSkinsReady = !g_st.skAtlasB64.empty();
     snap.busy = g_st.fetchingCatalog || !g_st.inFlightItems.empty();
 
     if (g_st.catalogLoaded && !g_st.dataDir.empty()) {
@@ -244,6 +276,12 @@ wsguns::UiStateSnapshot MakeSnapshotLocked()
             const fs::path p = CachePathForRel(g_st.dataDir, it.file);
             if (!p.empty() && fs::is_regular_file(p, ec)) {
                 snap.cachedSnipers.push_back(it.id);
+            }
+        }
+        for (const auto& it : g_st.catalog.skins) {
+            const fs::path p = CachePathForRel(g_st.dataDir, it.file);
+            if (!p.empty() && fs::is_regular_file(p, ec)) {
+                snap.cachedSkins.push_back(it.id);
             }
         }
     }
@@ -272,90 +310,165 @@ void PushUiState(const WsHostV1* host)
 
 void StopAtlasTimer(const WsHostV1* host)
 {
-    if (g_atlasTimer != WS_INVALID_HANDLE && host && WS_HOST_HAS(host, unsubscribe)) {
-        host->unsubscribe(host, g_atlasTimer);
+    WsHandle h = WS_INVALID_HANDLE;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        h = g_atlasTimer;
+        g_atlasTimer = WS_INVALID_HANDLE;
+        g_st.atlasTimerRunning = false;
     }
-    g_atlasTimer = WS_INVALID_HANDLE;
+    if (h != WS_INVALID_HANDLE && host && WS_HOST_HAS(host, unsubscribe)) {
+        host->unsubscribe(host, h);
+    }
 }
+
+void ResetQueuedAtlasStatesLocked()
+{
+    g_st.pendingAtlasScripts.clear();
+    if (g_st.chSendState == AtlasSendState::Queued) {
+        g_st.chSendState = AtlasSendState::NotQueued;
+    }
+    if (g_st.snSendState == AtlasSendState::Queued) {
+        g_st.snSendState = AtlasSendState::NotQueued;
+    }
+    if (g_st.skSendState == AtlasSendState::Queued) {
+        g_st.skSendState = AtlasSendState::NotQueued;
+    }
+}
+
+void FlushAtlasQueue(const WsHostV1* host);
 
 void OnAtlasTimerTick(void* /*user_data*/)
 {
     const WsHostV1* host = ActiveHost();
+    if (!host) return;
+    FlushAtlasQueue(host);
+}
+
+void FlushAtlasQueue(const WsHostV1* host)
+{
     if (!host || !WS_HOST_HAS(host, ui_page_eval)) return;
 
-    std::vector<std::string> batch;
-    bool finishedNow = false;
+    std::deque<QueuedAtlasChunk> batch;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_st.settingsOpen || g_st.pendingAtlasScripts.empty()) {
-            finishedNow = !g_st.pendingAtlasScripts.empty();
-            g_st.pendingAtlasScripts.clear();
+            if (!g_st.settingsOpen) ResetQueuedAtlasStatesLocked();
         } else {
-            const size_t n = std::min<size_t>(10u, g_st.pendingAtlasScripts.size());
-            batch.reserve(n);
-            for (size_t i = 0; i < n; ++i) {
-                batch.push_back(std::move(g_st.pendingAtlasScripts.front()));
-                g_st.pendingAtlasScripts.pop_front();
+            batch.swap(g_st.pendingAtlasScripts);
+        }
+    }
+
+    if (batch.empty()) {
+        StopAtlasTimer(host);
+        return;
+    }
+
+    bool sentChDone = false;
+    bool sentSnDone = false;
+    bool sentSkDone = false;
+    bool needRetryTimer = false;
+
+    while (!batch.empty()) {
+        QueuedAtlasChunk chunk = std::move(batch.front());
+        batch.pop_front();
+        const uint32_t rc = host->ui_page_eval(host, wsguns::kSettingsPageId, chunk.script.c_str());
+        if (rc != WS_OK) {
+            bool closed = false;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                if (!g_st.settingsOpen) {
+                    ResetQueuedAtlasStatesLocked();
+                    closed = true;
+                } else {
+                    batch.push_front(std::move(chunk));
+                    while (!batch.empty()) {
+                        g_st.pendingAtlasScripts.push_front(std::move(batch.back()));
+                        batch.pop_back();
+                    }
+                    if (!g_st.atlasTimerRunning) {
+                        g_st.atlasTimerRunning = true;
+                        needRetryTimer = true;
+                    }
+                }
             }
-            if (g_st.pendingAtlasScripts.empty()) {
-                finishedNow = true;
+            if (closed) {
+                StopAtlasTimer(host);
+            } else if (needRetryTimer && WS_HOST_HAS(host, task_timer)) {
+                WsHandle h = WS_INVALID_HANDLE;
+                if (host->task_timer(host, 1000u, OnAtlasTimerTick, nullptr, &h) == WS_OK) {
+                    std::lock_guard<std::mutex> lk(g_mu);
+                    g_atlasTimer = h;
+                } else {
+                    std::lock_guard<std::mutex> lk(g_mu);
+                    g_st.atlasTimerRunning = false;
+                }
+            }
+            return;
+        }
+
+        if (chunk.isLast) {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (chunk.kind == 'c') {
+                g_st.chSendState = AtlasSendState::Sent;
+                sentChDone = true;
+            } else if (chunk.kind == 's') {
+                g_st.snSendState = AtlasSendState::Sent;
+                sentSnDone = true;
+            } else if (chunk.kind == 'k') {
+                g_st.skSendState = AtlasSendState::Sent;
+                sentSkDone = true;
             }
         }
     }
 
-    for (size_t i = 0; i < batch.size(); ++i) {
-        const uint32_t rc = host->ui_page_eval(host, wsguns::kSettingsPageId, batch[i].c_str());
-        if (rc != WS_OK) {
-            std::lock_guard<std::mutex> lk(g_mu);
-            if (!g_st.settingsOpen) {
-                g_st.pendingAtlasScripts.clear();
-                StopAtlasTimer(host);
-                return;
-            }
-            for (size_t k = batch.size(); k > i; --k) {
-                g_st.pendingAtlasScripts.push_front(std::move(batch[k - 1u]));
-            }
-            return;
-        }
+    if (WS_HOST_HAS(host, log)) {
+        if (sentChDone) host->log(host, WS_LOG_INFO, "sokolovds.guns: atlas_crosshairs sent to UI");
+        if (sentSnDone) host->log(host, WS_LOG_INFO, "sokolovds.guns: atlas_sniper sent to UI");
+        if (sentSkDone) host->log(host, WS_LOG_INFO, "sokolovds.guns: atlas_skins sent to UI");
     }
 
     bool emptyAfter = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         emptyAfter = g_st.pendingAtlasScripts.empty();
-        if (emptyAfter && g_st.settingsOpen) {
-            if (!g_st.chAtlasB64.empty()) g_st.chSentToJs = true;
-            if (!g_st.snAtlasB64.empty()) g_st.snSentToJs = true;
-        }
     }
 
     if (emptyAfter) {
         StopAtlasTimer(host);
-        if (finishedNow) {
-            PushUiState(host);
-        }
+        PushUiState(host);
     }
 }
 
 void QueueAtlasesToJsIfNeeded(const WsHostV1* host)
 {
     if (!host) return;
-    bool needTimer = false;
+    bool hasWork = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_st.settingsOpen || !g_st.pendingAtlasScripts.empty()) return;
-        if (!g_st.chSentToJs && !g_st.chAtlasB64.empty()) {
-            auto chunks = wsguns::BuildAtlasChunkScripts("ch", g_st.chAtlasB64);
-            for (auto& c : chunks) g_st.pendingAtlasScripts.push_back(std::move(c));
-        }
-        if (!g_st.snSentToJs && !g_st.snAtlasB64.empty()) {
-            auto chunks = wsguns::BuildAtlasChunkScripts("sn", g_st.snAtlasB64);
-            for (auto& c : chunks) g_st.pendingAtlasScripts.push_back(std::move(c));
-        }
-        needTimer = !g_st.pendingAtlasScripts.empty();
+        if (!g_st.settingsOpen) return;
+
+        auto enqueue = [&](AtlasSendState& state, std::string_view kindStr, char kindChar, const std::string& b64) {
+            if (state != AtlasSendState::NotQueued || b64.empty()) return;
+            auto chunks = wsguns::BuildAtlasChunkScripts(kindStr, b64);
+            for (size_t i = 0; i < chunks.size(); ++i) {
+                g_st.pendingAtlasScripts.push_back(
+                    QueuedAtlasChunk{kindChar, (i + 1u == chunks.size()), std::move(chunks[i])});
+            }
+            if (!chunks.empty()) {
+                state = AtlasSendState::Queued;
+            }
+        };
+
+        enqueue(g_st.chSendState, "ch", 'c', g_st.chAtlasB64);
+        enqueue(g_st.snSendState, "sn", 's', g_st.snAtlasB64);
+        enqueue(g_st.skSendState, "sk", 'k', g_st.skAtlasB64);
+
+        hasWork = !g_st.pendingAtlasScripts.empty();
     }
-    if (needTimer && g_atlasTimer == WS_INVALID_HANDLE && WS_HOST_HAS(host, task_timer)) {
-        host->task_timer(host, 50u, OnAtlasTimerTick, nullptr, &g_atlasTimer);
+
+    if (hasWork) {
+        FlushAtlasQueue(host);
     }
 }
 
@@ -389,6 +502,20 @@ std::vector<SlotApplyReq> CollectConfiguredSlotsLocked()
     return out;
 }
 
+std::vector<SkinApplyReq> CollectConfiguredSkinsLocked()
+{
+    std::vector<SkinApplyReq> out;
+    if (!g_st.skinsEnabled || !g_st.catalogLoaded || !g_st.catalog.hasSkins) return out;
+    for (const auto& kv : g_st.skinMap) {
+        if (!wsguns::IsSkinWeaponName(kv.first) || kv.second.empty()) continue;
+        const auto* sk = wsguns::FindSkin(g_st.catalog, kv.second);
+        if (sk && !sk->file.empty()) {
+            out.push_back(SkinApplyReq{kv.first, kv.second, sk->file});
+        }
+    }
+    return out;
+}
+
 bool ApplyPngSpec(const WsHostV1* host,
                   uint32_t sdkSlot,
                   const std::string& weaponId,
@@ -410,7 +537,17 @@ bool ApplyPngSpec(const WsHostV1* host,
     return host->crosshair_set(host, &spec) == WS_OK;
 }
 
+bool ApplySkinPng(const WsHostV1* host, const std::string& weaponName, const std::string& pngBytes)
+{
+    if (!host || !WS_HOST_HAS(host, weapon_skin_set) || weaponName.empty()) return false;
+    if (!wsguns::IsValidPngBytes(pngBytes.data(), pngBytes.size(), 2048u, wsguns::kMaxSkinPngBytes)) {
+        return false;
+    }
+    return host->weapon_skin_set(host, weaponName.c_str(), pngBytes.data(), pngBytes.size()) == WS_OK;
+}
+
 void ApplySlotWorker(const WsHostV1* host, const SlotApplyReq& req, bool allowDownload);
+void ApplySkinWorker(const WsHostV1* host, const SkinApplyReq& req, bool allowDownload);
 
 void ApplyAllConfiguredWorker(const WsHostV1* host, bool allowDownload)
 {
@@ -430,6 +567,27 @@ void ApplyAllConfiguredWorker(const WsHostV1* host, bool allowDownload)
     }
     for (const auto& req : list) {
         ApplySlotWorker(host, req, allowDownload);
+    }
+}
+
+void ApplyAllSkinsWorker(const WsHostV1* host, bool allowDownload)
+{
+    if (!host) return;
+    bool enabled = false;
+    std::vector<SkinApplyReq> list;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        enabled = g_st.skinsEnabled;
+        list = CollectConfiguredSkinsLocked();
+    }
+    if (!enabled) {
+        if (WS_HOST_HAS(host, weapon_skin_clear)) {
+            host->weapon_skin_clear(host, nullptr);
+        }
+        return;
+    }
+    for (const auto& req : list) {
+        ApplySkinWorker(host, req, allowDownload);
     }
 }
 
@@ -505,15 +663,81 @@ void ApplySlotWorker(const WsHostV1* host, const SlotApplyReq& req, bool allowDo
     });
 }
 
+void ApplySkinWorker(const WsHostV1* host, const SkinApplyReq& req, bool allowDownload)
+{
+    if (!host) return;
+    fs::path cachePath;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_st.skinsEnabled) return;
+        cachePath = CachePathForRel(g_st.dataDir, req.relFile);
+    }
+
+    std::string pngBytes;
+    if (!cachePath.empty() && ReadFileBytes(cachePath, pngBytes) &&
+        wsguns::IsValidPngBytes(pngBytes.data(), pngBytes.size(), 2048u, wsguns::kMaxSkinPngBytes)) {
+        ApplySkinPng(host, req.weaponName, pngBytes);
+        return;
+    }
+
+    if (!allowDownload) return;
+    const std::string url = wsguns::BuildAssetUrl(req.relFile);
+    if (url.empty()) return;
+
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_st.inFlightItems.insert(req.relFile).second) return;
+        g_st.statusText = "Скачивание скина #" + req.skinId + "...";
+    }
+    PushUiState(host);
+
+    StartHttpGet(host, url, [host, req, cachePath](uint32_t err, uint32_t status, std::string body) {
+        bool ok = false;
+        std::string msg;
+        if (err == WS_HTTP_OK && status == 200u &&
+            wsguns::IsValidPngBytes(body.data(), body.size(), 2048u, wsguns::kMaxSkinPngBytes)) {
+            if (!cachePath.empty()) {
+                WriteFileBytes(cachePath, body);
+            }
+            bool stillWanted = false;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                if (g_st.skinsEnabled) {
+                    auto it = g_st.skinMap.find(req.weaponName);
+                    stillWanted = (it != g_st.skinMap.end() && it->second == req.skinId);
+                }
+            }
+            if (stillWanted) {
+                ok = ApplySkinPng(host, req.weaponName, body);
+            } else {
+                ok = true;
+            }
+            msg = ok ? ("Применён 3D-скин для " + req.weaponName) : ("Ошибка 3D-скина для " + req.weaponName);
+        } else {
+            msg = "Ошибка загрузки скина #" + req.skinId + " (HTTP " + std::to_string(status) + ")";
+        }
+
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_st.inFlightItems.erase(req.relFile);
+            g_st.statusText = msg;
+        }
+        PushUiState(host);
+    });
+}
+
 void EnsureAssetsLoadedWorker(const WsHostV1* host, bool forceRefresh)
 {
     if (!host) return;
     fs::path dataDir;
     std::string chMetaFile = "atlas_crosshairs.png";
     std::string snMetaFile = "atlas_sniper.png";
+    std::string skMetaFile = "atlas_skins.png";
     bool haveCatalog = false;
     bool haveCh = false;
     bool haveSn = false;
+    bool haveSk = false;
+    bool hasSkins = false;
 
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -522,14 +746,23 @@ void EnsureAssetsLoadedWorker(const WsHostV1* host, bool forceRefresh)
             g_st.catalogLoaded = false;
             g_st.chAtlasB64.clear();
             g_st.snAtlasB64.clear();
+            g_st.skAtlasB64.clear();
             g_st.catSentToJs = false;
-            g_st.chSentToJs = false;
-            g_st.snSentToJs = false;
+            g_st.chSendState = AtlasSendState::NotQueued;
+            g_st.snSendState = AtlasSendState::NotQueued;
+            g_st.skSendState = AtlasSendState::NotQueued;
             g_st.pendingAtlasScripts.clear();
         } else {
             haveCatalog = g_st.catalogLoaded;
             haveCh = !g_st.chAtlasB64.empty();
             haveSn = !g_st.snAtlasB64.empty();
+            haveSk = !g_st.skAtlasB64.empty();
+            hasSkins = g_st.catalog.hasSkins;
+            if (haveCatalog) {
+                chMetaFile = g_st.catalog.atlasCrosshairs.file;
+                snMetaFile = g_st.catalog.atlasSniper.file;
+                if (hasSkins) skMetaFile = g_st.catalog.atlasSkins.file;
+            }
         }
         if (g_st.fetchingCatalog) return;
     }
@@ -544,50 +777,52 @@ void EnsureAssetsLoadedWorker(const WsHostV1* host, bool forceRefresh)
             g_st.catalogLoaded = true;
             chMetaFile = g_st.catalog.atlasCrosshairs.file;
             snMetaFile = g_st.catalog.atlasSniper.file;
+            hasSkins = g_st.catalog.hasSkins;
+            if (hasSkins) skMetaFile = g_st.catalog.atlasSkins.file;
             haveCatalog = true;
         }
     }
 
     if (haveCatalog && !dataDir.empty()) {
-        if (!haveCh) {
-            std::string diskCh;
-            if (ReadFileBytes(dataDir / chMetaFile, diskCh) &&
-                wsguns::IsValidPngBytes(diskCh.data(), diskCh.size(), 4096u, wsguns::kMaxAtlasBytes)) {
-                std::string b64 = wsguns::Base64Encode(diskCh.data(), diskCh.size());
+        auto tryDiskAtlas = [&](const std::string& rel, bool& haveFlag, std::string& dstB64) {
+            if (haveFlag) return;
+            std::string raw;
+            if (ReadFileBytes(dataDir / rel, raw) &&
+                wsguns::IsValidPngBytes(raw.data(), raw.size(), 4096u, wsguns::kMaxAtlasBytes)) {
+                std::string b64 = wsguns::Base64Encode(raw.data(), raw.size());
                 std::lock_guard<std::mutex> lk(g_mu);
-                g_st.chAtlasB64 = std::move(b64);
-                haveCh = true;
+                dstB64 = std::move(b64);
+                haveFlag = true;
             }
-        }
-        if (!haveSn) {
-            std::string diskSn;
-            if (ReadFileBytes(dataDir / snMetaFile, diskSn) &&
-                wsguns::IsValidPngBytes(diskSn.data(), diskSn.size(), 4096u, wsguns::kMaxAtlasBytes)) {
-                std::string b64 = wsguns::Base64Encode(diskSn.data(), diskSn.size());
-                std::lock_guard<std::mutex> lk(g_mu);
-                g_st.snAtlasB64 = std::move(b64);
-                haveSn = true;
-            }
+        };
+        tryDiskAtlas(chMetaFile, haveCh, g_st.chAtlasB64);
+        tryDiskAtlas(snMetaFile, haveSn, g_st.snAtlasB64);
+        if (hasSkins) {
+            tryDiskAtlas(skMetaFile, haveSk, g_st.skAtlasB64);
         }
     }
 
-    if (haveCatalog && haveCh && haveSn) {
+    if (haveCatalog && haveCh && haveSn && (!hasSkins || haveSk)) {
         PushUiState(host);
         QueueAtlasesToJsIfNeeded(host);
         ApplyAllConfiguredWorker(host, /*allowDownload=*/true);
+        ApplyAllSkinsWorker(host, /*allowDownload=*/true);
         return;
     }
 
-    auto downloadAtlases = [host, dataDir](bool needCh, std::string chRel, bool needSn, std::string snRel) {
-        if (!needCh && !needSn) {
+    auto downloadAtlases = [host, dataDir](bool needCh, std::string chRel,
+                                           bool needSn, std::string snRel,
+                                           bool needSk, std::string skRel) {
+        if (!needCh && !needSn && !needSk) {
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 g_st.fetchingCatalog = false;
-                g_st.statusText = "База прицелов готова";
+                g_st.statusText = "База прицелов и скинов готова";
             }
             PushUiState(host);
             QueueAtlasesToJsIfNeeded(host);
             ApplyAllConfiguredWorker(host, /*allowDownload=*/true);
+            ApplyAllSkinsWorker(host, /*allowDownload=*/true);
             return;
         }
 
@@ -595,63 +830,59 @@ void EnsureAssetsLoadedWorker(const WsHostV1* host, bool forceRefresh)
             bool allReady = false;
             {
                 std::lock_guard<std::mutex> lk(g_mu);
-                allReady = !g_st.chAtlasB64.empty() && !g_st.snAtlasB64.empty();
+                allReady = !g_st.chAtlasB64.empty() && !g_st.snAtlasB64.empty() &&
+                           (!g_st.catalog.hasSkins || !g_st.skAtlasB64.empty());
                 if (allReady) {
                     g_st.fetchingCatalog = false;
-                    g_st.statusText = "База прицелов загружена";
+                    g_st.statusText = "База прицелов и скинов загружена";
                 }
             }
             PushUiState(host);
             QueueAtlasesToJsIfNeeded(host);
             if (allReady) {
                 ApplyAllConfiguredWorker(host, /*allowDownload=*/true);
+                ApplyAllSkinsWorker(host, /*allowDownload=*/true);
             }
         };
 
-        if (needCh) {
-            StartHttpGet(host, wsguns::BuildAssetUrl(chRel),
-                         [host, dataDir, chRel, finishCheck](uint32_t err, uint32_t st, std::string body) {
+        auto fetchOneAtlas = [](const WsHostV1* h, const fs::path& dir,
+                                std::string rel, char kindChar, const char* label,
+                                std::function<void()> onDone) {
+            StartHttpGet(h, wsguns::BuildAssetUrl(rel),
+                         [h, dir, rel, kindChar, label, onDone](
+                             uint32_t err, uint32_t st, std::string body) {
                              if (err == WS_HTTP_OK && st == 200u &&
                                  wsguns::IsValidPngBytes(body.data(), body.size(), 4096u, wsguns::kMaxAtlasBytes)) {
-                                 if (!dataDir.empty()) WriteFileBytes(dataDir / chRel, body);
+                                 if (!dir.empty()) WriteFileBytes(dir / rel, body);
                                  std::string b64 = wsguns::Base64Encode(body.data(), body.size());
                                  std::lock_guard<std::mutex> lk(g_mu);
-                                 g_st.chAtlasB64 = std::move(b64);
+                                 if (kindChar == 'c') g_st.chAtlasB64 = std::move(b64);
+                                 else if (kindChar == 's') g_st.snAtlasB64 = std::move(b64);
+                                 else if (kindChar == 'k') g_st.skAtlasB64 = std::move(b64);
                              } else {
                                  std::lock_guard<std::mutex> lk(g_mu);
                                  g_st.fetchingCatalog = false;
-                                 g_st.statusText = "Ошибка загрузки атласа прицелов (HTTP " + std::to_string(st) + ")";
+                                 g_st.statusText = std::string("Ошибка загрузки ") + label +
+                                                   " (HTTP " + std::to_string(st) + ")";
                              }
-                             finishCheck();
+                             if (onDone) onDone();
                          });
-        }
-        if (needSn) {
-            StartHttpGet(host, wsguns::BuildAssetUrl(snRel),
-                         [host, dataDir, snRel, finishCheck](uint32_t err, uint32_t st, std::string body) {
-                             if (err == WS_HTTP_OK && st == 200u &&
-                                 wsguns::IsValidPngBytes(body.data(), body.size(), 4096u, wsguns::kMaxAtlasBytes)) {
-                                 if (!dataDir.empty()) WriteFileBytes(dataDir / snRel, body);
-                                 std::string b64 = wsguns::Base64Encode(body.data(), body.size());
-                                 std::lock_guard<std::mutex> lk(g_mu);
-                                 g_st.snAtlasB64 = std::move(b64);
-                             } else {
-                                 std::lock_guard<std::mutex> lk(g_mu);
-                                 g_st.fetchingCatalog = false;
-                                 g_st.statusText = "Ошибка загрузки атласа снайперок (HTTP " + std::to_string(st) + ")";
-                             }
-                             finishCheck();
-                         });
-        }
+        };
+
+        std::function<void()> doneFn = finishCheck;
+        if (needCh) fetchOneAtlas(host, dataDir, std::move(chRel), 'c', "атласа прицелов", doneFn);
+        if (needSn) fetchOneAtlas(host, dataDir, std::move(snRel), 's', "атласа снайперок", doneFn);
+        if (needSk) fetchOneAtlas(host, dataDir, std::move(skRel), 'k', "атласа 3D-скинов", doneFn);
     };
 
     if (haveCatalog) {
         {
             std::lock_guard<std::mutex> lk(g_mu);
             g_st.fetchingCatalog = true;
-            g_st.statusText = "Загрузка превью прицелов...";
+            g_st.statusText = "Загрузка превью...";
         }
         PushUiState(host);
-        downloadAtlases(!haveCh, chMetaFile, !haveSn, snMetaFile);
+        downloadAtlases(!haveCh, chMetaFile, !haveSn, snMetaFile, hasSkins && !haveSk, skMetaFile);
         return;
     }
 
@@ -681,8 +912,11 @@ void EnsureAssetsLoadedWorker(const WsHostV1* host, bool forceRefresh)
                      }
                      std::string chRel = parsed.atlasCrosshairs.file;
                      std::string snRel = parsed.atlasSniper.file;
+                     std::string skRel = parsed.hasSkins ? parsed.atlasSkins.file : std::string();
+                     const bool catalogHasSkins = parsed.hasSkins;
                      bool needCh = true;
                      bool needSn = true;
+                     bool needSk = false;
                      {
                          std::lock_guard<std::mutex> lk(g_mu);
                          g_st.catalog = std::move(parsed);
@@ -691,9 +925,12 @@ void EnsureAssetsLoadedWorker(const WsHostV1* host, bool forceRefresh)
                          g_st.statusText = "Загрузка атласов превью...";
                          needCh = g_st.chAtlasB64.empty();
                          needSn = g_st.snAtlasB64.empty();
+                         needSk = catalogHasSkins && g_st.skAtlasB64.empty();
                      }
                      PushUiState(host);
-                     downloadAtlases(needCh, std::move(chRel), needSn, std::move(snRel));
+                     downloadAtlases(needCh, std::move(chRel),
+                                     needSn, std::move(snRel),
+                                     needSk, std::move(skRel));
                  });
 }
 
@@ -710,7 +947,7 @@ void ShowSettingsModal(const WsHostV1* host)
         std::lock_guard<std::mutex> lk(g_mu);
         g_st.settingsOpen = true;
         g_st.catSentToJs = false;
-        g_st.pendingAtlasScripts.clear();
+        ResetQueuedAtlasStatesLocked();
     }
     if (WS_HOST_HAS(host, ui_page_eval)) {
         const std::string boot = wsguns::SettingsBootScript();
@@ -726,7 +963,7 @@ void HideSettingsModal(const WsHostV1* host)
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_st.settingsOpen = false;
-        g_st.pendingAtlasScripts.clear();
+        ResetQueuedAtlasStatesLocked();
     }
     if (host && WS_HOST_HAS(host, ui_page_hide)) {
         host->ui_page_hide(host, wsguns::kSettingsPageId);
@@ -746,6 +983,21 @@ void SetEnabled(const WsHostV1* host, bool en, bool syncSettings)
     }
     PushUiState(host);
     PostTask(host, [host]() { ApplyAllConfiguredWorker(host, /*allowDownload=*/true); });
+}
+
+void SetSkinsEnabled(const WsHostV1* host, bool en, bool syncSettings)
+{
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_st.skinsEnabled = en;
+        g_st.statusText = en ? "3D-скины оружия включены" : "3D-скины оружия выключены";
+    }
+    SavePrefNum(host, wsguns::kPrefSkinsEnabled, en ? 1.0 : 0.0);
+    if (syncSettings && WS_HOST_HAS(host, settings_set)) {
+        host->settings_set(host, wsguns::kCtrlSkinsEnabled, en ? 1.0 : 0.0);
+    }
+    PushUiState(host);
+    PostTask(host, [host]() { ApplyAllSkinsWorker(host, /*allowDownload=*/true); });
 }
 
 void SetSizePx(const WsHostV1* host, double rawSize, bool syncSettings)
@@ -809,7 +1061,7 @@ void ClearAllSlots(const WsHostV1* host)
         g_st.slotKill.clear();
         g_st.slotSniper.clear();
         g_st.slotWeapons.clear();
-        g_st.statusText = "Все слоты сброшены";
+        g_st.statusText = "Все прицелы сброшены";
     }
     SavePrefStr(host, wsguns::kPrefSlotDefault, "");
     SavePrefStr(host, wsguns::kPrefSlotKill, "");
@@ -817,6 +1069,38 @@ void ClearAllSlots(const WsHostV1* host)
     SavePrefStr(host, wsguns::kPrefSlotWeapons, "");
     if (host && WS_HOST_HAS(host, crosshair_clear)) {
         host->crosshair_clear(host, WS_CROSSHAIR_ALL, nullptr);
+    }
+    PushUiState(host);
+}
+
+void ClearActiveSkin(const WsHostV1* host)
+{
+    std::string weaponName;
+    std::string mapStr;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        weaponName = g_st.activeSkinWeapon;
+        g_st.skinMap.erase(weaponName);
+        mapStr = wsguns::SerializeSkinMap(g_st.skinMap);
+        g_st.statusText = "Скин сброшен для " + weaponName;
+    }
+    SavePrefStr(host, wsguns::kPrefSkinMap, mapStr);
+    if (host && WS_HOST_HAS(host, weapon_skin_clear) && !weaponName.empty()) {
+        host->weapon_skin_clear(host, weaponName.c_str());
+    }
+    PushUiState(host);
+}
+
+void ClearAllSkins(const WsHostV1* host)
+{
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_st.skinMap.clear();
+        g_st.statusText = "Все 3D-скины сброшены";
+    }
+    SavePrefStr(host, wsguns::kPrefSkinMap, "");
+    if (host && WS_HOST_HAS(host, weapon_skin_clear)) {
+        host->weapon_skin_clear(host, nullptr);
     }
     PushUiState(host);
 }
@@ -873,6 +1157,32 @@ void SelectCrosshairItem(const WsHostV1* host, std::string_view itemId)
     PostTask(host, [host, req]() { ApplySlotWorker(host, req, /*allowDownload=*/true); });
 }
 
+void SelectSkinItem(const WsHostV1* host, std::string_view skinId)
+{
+    if (!wsguns::IsValidCrosshairId(skinId)) return;
+    SkinApplyReq req;
+    std::string mapStr;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_st.catalogLoaded || !g_st.catalog.hasSkins) {
+            g_st.statusText = "Каталог скинов ещё не загружен";
+            return;
+        }
+        const auto* sk = wsguns::FindSkin(g_st.catalog, skinId);
+        if (!sk) return;
+        req.weaponName = g_st.activeSkinWeapon;
+        if (!wsguns::IsSkinWeaponName(req.weaponName)) req.weaponName = "desert_eagle";
+        req.skinId = sk->id;
+        req.relFile = sk->file;
+        g_st.skinMap[req.weaponName] = req.skinId;
+        mapStr = wsguns::SerializeSkinMap(g_st.skinMap);
+        g_st.statusText = "Скин «" + sk->name + "» -> " + req.weaponName;
+    }
+    SavePrefStr(host, wsguns::kPrefSkinMap, mapStr);
+    PushUiState(host);
+    PostTask(host, [host, req]() { ApplySkinWorker(host, req, /*allowDownload=*/true); });
+}
+
 void OnPageEvent(const char* page_id, const char* event, const char* payload, void* /*user_data*/)
 {
     const WsHostV1* host = ActiveHost();
@@ -886,6 +1196,12 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
         HideSettingsModal(host);
     } else if (ev == "refresh") {
         PostTask(host, [host]() { EnsureAssetsLoadedWorker(host, /*forceRefresh=*/true); });
+    } else if (ev == "mode") {
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_st.mode = wsguns::SanitizeMode(pl);
+        }
+        PushUiState(host);
     } else if (ev == "toggle") {
         bool next = true;
         {
@@ -893,6 +1209,13 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
             next = !g_st.enabled;
         }
         SetEnabled(host, next, /*syncSettings=*/true);
+    } else if (ev == "toggle_skins") {
+        bool next = true;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            next = !g_st.skinsEnabled;
+        }
+        SetSkinsEnabled(host, next, /*syncSettings=*/true);
     } else if (ev == "size_dec" || ev == "size_inc") {
         int cur = wsguns::kDefaultSizePx;
         {
@@ -917,10 +1240,21 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
             g_st.page = 0;
         }
         PushUiState(host);
+    } else if (ev == "skin_weapon") {
+        if (!wsguns::IsSkinWeaponName(pl)) return;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_st.activeSkinWeapon = std::string(pl);
+        }
+        PushUiState(host);
     } else if (ev == "clear_slot") {
         ClearActiveSlot(host);
     } else if (ev == "clear_all") {
         ClearAllSlots(host);
+    } else if (ev == "clear_skin") {
+        ClearActiveSkin(host);
+    } else if (ev == "clear_all_skins") {
+        ClearAllSkins(host);
     } else if (ev == "filter") {
         const std::string flt = wsguns::SanitizeFilter(pl);
         {
@@ -932,18 +1266,30 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
     } else if (ev == "page") {
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            const bool isSn = (g_st.activeSlot == "sniper");
-            const size_t totalItems = isSn ? g_st.catalog.sniper.size() : g_st.catalog.crosshairs.size();
-            const size_t perPg = isSn ? 12u : 35u;
-            const int maxPg = totalItems > 0u ? static_cast<int>((totalItems - 1u) / perPg) : 0;
-            if (pl == "first") g_st.page = 0;
-            else if (pl == "prev") g_st.page = std::max(0, g_st.page - 1);
-            else if (pl == "next") g_st.page = std::min(maxPg, g_st.page + 1);
-            else if (pl == "last") g_st.page = maxPg;
+            if (g_st.mode == "skins") {
+                const size_t totalItems = g_st.catalog.skins.size();
+                constexpr size_t perPg = 12u;
+                const int maxPg = totalItems > 0u ? static_cast<int>((totalItems - 1u) / perPg) : 0;
+                if (pl == "first") g_st.skinPage = 0;
+                else if (pl == "prev") g_st.skinPage = std::max(0, g_st.skinPage - 1);
+                else if (pl == "next") g_st.skinPage = std::min(maxPg, g_st.skinPage + 1);
+                else if (pl == "last") g_st.skinPage = maxPg;
+            } else {
+                const bool isSn = (g_st.activeSlot == "sniper");
+                const size_t totalItems = isSn ? g_st.catalog.sniper.size() : g_st.catalog.crosshairs.size();
+                const size_t perPg = isSn ? 12u : 35u;
+                const int maxPg = totalItems > 0u ? static_cast<int>((totalItems - 1u) / perPg) : 0;
+                if (pl == "first") g_st.page = 0;
+                else if (pl == "prev") g_st.page = std::max(0, g_st.page - 1);
+                else if (pl == "next") g_st.page = std::min(maxPg, g_st.page + 1);
+                else if (pl == "last") g_st.page = maxPg;
+            }
         }
         PushUiState(host);
     } else if (ev == "select") {
         SelectCrosshairItem(host, pl);
+    } else if (ev == "select_skin") {
+        SelectSkinItem(host, pl);
     } else if (ev == "fav") {
         std::string favStr;
         {
@@ -963,6 +1309,8 @@ void OnSettingsEvent(const char* control_id, double value, void* /*user_data*/)
     const std::string_view cid(control_id);
     if (cid == wsguns::kCtrlEnabled) {
         SetEnabled(host, value != 0.0, /*syncSettings=*/false);
+    } else if (cid == wsguns::kCtrlSkinsEnabled) {
+        SetSkinsEnabled(host, value != 0.0, /*syncSettings=*/false);
     } else if (cid == wsguns::kCtrlSize) {
         SetSizePx(host, value, /*syncSettings=*/false);
     } else if (cid == wsguns::kCtrlOpen) {
@@ -988,17 +1336,21 @@ void OnLifecycleEvent(uint32_t event, const char* payload, void* /*user_data*/)
             std::lock_guard<std::mutex> lk(g_mu);
             g_st.settingsOpen = false;
             g_st.catSentToJs = false;
-            g_st.chSentToJs = false;
-            g_st.snSentToJs = false;
+            g_st.chSendState = AtlasSendState::NotQueued;
+            g_st.snSendState = AtlasSendState::NotQueued;
+            g_st.skSendState = AtlasSendState::NotQueued;
             g_st.pendingAtlasScripts.clear();
         }
-        PostTask(host, [host]() { ApplyAllConfiguredWorker(host, /*allowDownload=*/true); });
+        PostTask(host, [host]() {
+            ApplyAllConfiguredWorker(host, /*allowDownload=*/true);
+            ApplyAllSkinsWorker(host, /*allowDownload=*/true);
+        });
     } else if (event == WS_EV_PAGE_HIDDEN) {
         if (payload && std::strcmp(payload, wsguns::kSettingsPageId) == 0) {
             StopAtlasTimer(host);
             std::lock_guard<std::mutex> lk(g_mu);
             g_st.settingsOpen = false;
-            g_st.pendingAtlasScripts.clear();
+            ResetQueuedAtlasStatesLocked();
         }
     } else if (event == WS_EV_WINDOW_OPEN) {
         if (payload && std::strcmp(payload, "MainMenu") == 0) {
@@ -1030,11 +1382,15 @@ extern "C" __declspec(dllexport) uint32_t WorkshopPluginInit(const WsHostV1* hos
     }
 
     bool enabled = true;
+    bool skinsEnabled = true;
     int sizePx = wsguns::kDefaultSizePx;
     if (WS_HOST_HAS(host, prefs_get_num)) {
         double v = 0.0;
         if (host->prefs_get_num(host, wsguns::kPrefEnabled, &v) == WS_OK) {
             enabled = (v != 0.0);
+        }
+        if (host->prefs_get_num(host, wsguns::kPrefSkinsEnabled, &v) == WS_OK) {
+            skinsEnabled = (v != 0.0);
         }
         if (host->prefs_get_num(host, wsguns::kPrefSizePx, &v) == WS_OK) {
             sizePx = wsguns::SanitizeSizePx(static_cast<int>(v + 0.5));
@@ -1045,6 +1401,7 @@ extern "C" __declspec(dllexport) uint32_t WorkshopPluginInit(const WsHostV1* hos
     const std::string killId = ReadPrefStr(host, wsguns::kPrefSlotKill);
     const std::string sniperId = ReadPrefStr(host, wsguns::kPrefSlotSniper);
     const auto wmap = wsguns::ParseWeaponMap(ReadPrefStr(host, wsguns::kPrefSlotWeapons));
+    const auto smap = wsguns::ParseSkinMap(ReadPrefStr(host, wsguns::kPrefSkinMap));
     const auto favs = wsguns::ParseFavorites(ReadPrefStr(host, wsguns::kPrefFavorites));
 
     {
@@ -1052,12 +1409,14 @@ extern "C" __declspec(dllexport) uint32_t WorkshopPluginInit(const WsHostV1* hos
         g_st = PluginState{};
         if (!dataDirStr.empty()) g_st.dataDir = fs::path(dataDirStr);
         g_st.enabled = enabled;
+        g_st.skinsEnabled = skinsEnabled;
         g_st.sizePx = sizePx;
         g_st.bg = bg;
         if (wsguns::IsValidCrosshairId(defId)) g_st.slotDefault = defId;
         if (wsguns::IsValidCrosshairId(killId)) g_st.slotKill = killId;
         if (wsguns::IsValidCrosshairId(sniperId)) g_st.slotSniper = sniperId;
         g_st.slotWeapons = wmap;
+        g_st.skinMap = smap;
         g_st.favorites = favs;
     }
 
@@ -1078,13 +1437,16 @@ extern "C" __declspec(dllexport) uint32_t WorkshopPluginInit(const WsHostV1* hos
 
     if (WS_HOST_HAS(host, settings_add_toggle)) {
         host->settings_add_toggle(host, wsguns::kCtrlEnabled, "Замена прицелов", enabled ? 1 : 0);
+        if (WS_HOST_HAS(host, weapon_skin_set)) {
+            host->settings_add_toggle(host, wsguns::kCtrlSkinsEnabled, "3D-скины оружия", skinsEnabled ? 1 : 0);
+        }
     }
     if (WS_HOST_HAS(host, settings_add_slider)) {
         host->settings_add_slider(host, wsguns::kCtrlSize, "Размер прицела (px)",
                                   wsguns::kMinSizePx, wsguns::kMaxSizePx, 2, sizePx);
     }
     if (WS_HOST_HAS(host, settings_add_button)) {
-        host->settings_add_button(host, wsguns::kCtrlOpen, "Каталог прицелов");
+        host->settings_add_button(host, wsguns::kCtrlOpen, "Каталог прицелов и скинов");
     }
     if (WS_HOST_HAS(host, settings_on_event)) {
         host->settings_on_event(host, OnSettingsEvent, nullptr);
@@ -1115,10 +1477,11 @@ extern "C" __declspec(dllexport) uint32_t WorkshopPluginInit(const WsHostV1* hos
             }
         }
         ApplyAllConfiguredWorker(host, /*allowDownload=*/true);
+        ApplyAllSkinsWorker(host, /*allowDownload=*/true);
     });
 
     if (WS_HOST_HAS(host, log)) {
-        host->log(host, WS_LOG_INFO, "sokolovds.guns initialized");
+        host->log(host, WS_LOG_INFO, "sokolovds.guns initialized (crosshairs + 3D skins)");
     }
     return WS_OK;
 }
@@ -1147,6 +1510,9 @@ extern "C" __declspec(dllexport) void WorkshopPluginShutdown(void)
     }
     if (WS_HOST_HAS(host, crosshair_clear)) {
         host->crosshair_clear(host, WS_CROSSHAIR_ALL, nullptr);
+    }
+    if (WS_HOST_HAS(host, weapon_skin_clear)) {
+        host->weapon_skin_clear(host, nullptr);
     }
 
     bool pageReg = false;

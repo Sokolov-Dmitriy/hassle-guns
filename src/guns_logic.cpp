@@ -56,6 +56,44 @@ bool ParseAtlasMetaObj(const nlohmann::json& j, AtlasMeta& out)
            out.width > 0 && out.height > 0;
 }
 
+template <typename KeyPred>
+std::map<std::string, std::string> ParseKvMap(std::string_view text, KeyPred keyPred)
+{
+    std::map<std::string, std::string> out;
+    size_t pos = 0u;
+    while (pos < text.size()) {
+        const size_t comma = text.find(',', pos);
+        const std::string_view item = (comma == std::string_view::npos)
+                                          ? text.substr(pos)
+                                          : text.substr(pos, comma - pos);
+        const size_t colon = item.find(':');
+        if (colon != std::string_view::npos) {
+            const std::string_view k = item.substr(0u, colon);
+            const std::string_view v = item.substr(colon + 1u);
+            if (keyPred(k) && IsValidCrosshairId(v)) {
+                out[std::string(k)] = std::string(v);
+            }
+        }
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1u;
+    }
+    return out;
+}
+
+template <typename KeyPred>
+std::string SerializeKvMap(const std::map<std::string, std::string>& m, KeyPred keyPred)
+{
+    std::string out;
+    for (const auto& kv : m) {
+        if (!keyPred(kv.first) || !IsValidCrosshairId(kv.second)) continue;
+        if (!out.empty()) out.push_back(',');
+        out += kv.first;
+        out.push_back(':');
+        out += kv.second;
+    }
+    return out;
+}
+
 void AppendJsonStrArray(std::string& out, const std::vector<std::string>& items)
 {
     out.push_back('[');
@@ -66,6 +104,16 @@ void AppendJsonStrArray(std::string& out, const std::vector<std::string>& items)
         out.push_back('"');
     }
     out.push_back(']');
+}
+
+std::string AtlasMetaToJs(const AtlasMeta& am)
+{
+    return "{cols:" + std::to_string(am.cols) +
+           ",rows:" + std::to_string(am.rows) +
+           ",cw:" + std::to_string(am.cellW) +
+           ",ch:" + std::to_string(am.cellH) +
+           ",w:" + std::to_string(am.width) +
+           ",h:" + std::to_string(am.height) + "}";
 }
 
 } // namespace
@@ -81,6 +129,14 @@ bool IsWeaponSlotId(std::string_view slot)
 bool IsKnownSlotId(std::string_view slot)
 {
     return slot == "default" || slot == "kill" || slot == "sniper" || IsWeaponSlotId(slot);
+}
+
+bool IsSkinWeaponName(std::string_view name)
+{
+    for (const auto& def : kSkinWeapons) {
+        if (name == def.id) return true;
+    }
+    return false;
 }
 
 bool IsValidCrosshairId(std::string_view id)
@@ -197,40 +253,29 @@ std::string SanitizeFilter(std::string_view f)
     return "all";
 }
 
+std::string SanitizeMode(std::string_view mode)
+{
+    return (mode == "skins") ? "skins" : "xhair";
+}
+
 std::map<std::string, std::string> ParseWeaponMap(std::string_view text)
 {
-    std::map<std::string, std::string> out;
-    size_t pos = 0u;
-    while (pos < text.size()) {
-        const size_t comma = text.find(',', pos);
-        const std::string_view item = (comma == std::string_view::npos)
-                                          ? text.substr(pos)
-                                          : text.substr(pos, comma - pos);
-        const size_t colon = item.find(':');
-        if (colon != std::string_view::npos) {
-            const std::string_view wid = item.substr(0u, colon);
-            const std::string_view cid = item.substr(colon + 1u);
-            if (IsWeaponSlotId(wid) && IsValidCrosshairId(cid)) {
-                out[std::string(wid)] = std::string(cid);
-            }
-        }
-        if (comma == std::string_view::npos) break;
-        pos = comma + 1u;
-    }
-    return out;
+    return ParseKvMap(text, IsWeaponSlotId);
 }
 
 std::string SerializeWeaponMap(const std::map<std::string, std::string>& m)
 {
-    std::string out;
-    for (const auto& kv : m) {
-        if (!IsWeaponSlotId(kv.first) || !IsValidCrosshairId(kv.second)) continue;
-        if (!out.empty()) out.push_back(',');
-        out += kv.first;
-        out.push_back(':');
-        out += kv.second;
-    }
-    return out;
+    return SerializeKvMap(m, IsWeaponSlotId);
+}
+
+std::map<std::string, std::string> ParseSkinMap(std::string_view text)
+{
+    return ParseKvMap(text, IsSkinWeaponName);
+}
+
+std::string SerializeSkinMap(const std::map<std::string, std::string>& m)
+{
+    return SerializeKvMap(m, IsSkinWeaponName);
 }
 
 std::vector<std::string> ParseFavorites(std::string_view text)
@@ -346,7 +391,30 @@ bool ParseCatalogJson(std::string_view jsonText, GunsCatalog& out, std::string* 
         parsed.sniper.push_back(std::move(si));
     }
 
-    if (parsed.crosshairs.empty() && parsed.sniper.empty()) {
+    if (root.contains("atlas_skins") || root.contains("skins")) {
+        if (!root.contains("atlas_skins") ||
+            !ParseAtlasMetaObj(root["atlas_skins"], parsed.atlasSkins)) {
+            return fail("invalid atlas_skins metadata");
+        }
+        if (!root.contains("skins") || !root["skins"].is_array()) {
+            return fail("missing skins array");
+        }
+        for (const auto& item : root["skins"]) {
+            if (!item.is_object()) continue;
+            SkinItem ki;
+            ki.id = item.value("id", std::string());
+            ki.name = item.value("name", std::string());
+            ki.file = item.value("file", std::string());
+            ki.idx = item.value("idx", 0);
+            if (!IsValidCrosshairId(ki.id) || !IsSafeAssetRelPath(ki.file) || !EndsWith(ki.file, ".png")) {
+                return fail("invalid skin item in catalog");
+            }
+            parsed.skins.push_back(std::move(ki));
+        }
+        parsed.hasSkins = !parsed.skins.empty();
+    }
+
+    if (parsed.crosshairs.empty() && parsed.sniper.empty() && parsed.skins.empty()) {
         return fail("catalog contains no items");
     }
 
@@ -365,6 +433,14 @@ const CrosshairItem* FindCrosshair(const GunsCatalog& cat, std::string_view id)
 const SniperItem* FindSniper(const GunsCatalog& cat, std::string_view id)
 {
     for (const auto& it : cat.sniper) {
+        if (it.id == id) return &it;
+    }
+    return nullptr;
+}
+
+const SkinItem* FindSkin(const GunsCatalog& cat, std::string_view id)
+{
+    for (const auto& it : cat.skins) {
         if (it.id == id) return &it;
     }
     return nullptr;
@@ -418,7 +494,7 @@ std::string SettingsBootScript()
 std::vector<std::string> BuildAtlasChunkScripts(std::string_view kind, std::string_view b64)
 {
     std::vector<std::string> scripts;
-    if ((kind != "ch" && kind != "sn") || b64.empty()) return scripts;
+    if ((kind != "ch" && kind != "sn" && kind != "sk") || b64.empty()) return scripts;
     const size_t total = (b64.size() + kAtlasChunkBytes - 1u) / kAtlasChunkBytes;
     scripts.reserve(total);
     for (size_t i = 0; i < total; ++i) {
@@ -441,18 +517,11 @@ std::vector<std::string> BuildAtlasChunkScripts(std::string_view kind, std::stri
 std::string BuildCatalogScript(const GunsCatalog& cat)
 {
     std::string js = "try{if(window.__wsguns&&window.__wsguns.setCatalog)window.__wsguns.setCatalog({";
-    js += "ac:{cols:" + std::to_string(cat.atlasCrosshairs.cols) +
-          ",rows:" + std::to_string(cat.atlasCrosshairs.rows) +
-          ",cw:" + std::to_string(cat.atlasCrosshairs.cellW) +
-          ",ch:" + std::to_string(cat.atlasCrosshairs.cellH) +
-          ",w:" + std::to_string(cat.atlasCrosshairs.width) +
-          ",h:" + std::to_string(cat.atlasCrosshairs.height) + "},";
-    js += "as:{cols:" + std::to_string(cat.atlasSniper.cols) +
-          ",rows:" + std::to_string(cat.atlasSniper.rows) +
-          ",cw:" + std::to_string(cat.atlasSniper.cellW) +
-          ",ch:" + std::to_string(cat.atlasSniper.cellH) +
-          ",w:" + std::to_string(cat.atlasSniper.width) +
-          ",h:" + std::to_string(cat.atlasSniper.height) + "},";
+    js += "ac:" + AtlasMetaToJs(cat.atlasCrosshairs) + ",";
+    js += "as:" + AtlasMetaToJs(cat.atlasSniper) + ",";
+    if (cat.hasSkins) {
+        js += "ak:" + AtlasMetaToJs(cat.atlasSkins) + ",";
+    }
 
     js += "ch:[";
     for (size_t i = 0; i < cat.crosshairs.size(); ++i) {
@@ -467,6 +536,12 @@ std::string BuildCatalogScript(const GunsCatalog& cat)
         js += "{\"id\":\"" + EscapeJsString(cat.sniper[i].id) +
               "\",\"name\":\"" + EscapeJsString(cat.sniper[i].name) + "\"}";
     }
+    js += "],sk:[";
+    for (size_t i = 0; i < cat.skins.size(); ++i) {
+        if (i > 0) js.push_back(',');
+        js += "{\"id\":\"" + EscapeJsString(cat.skins[i].id) +
+              "\",\"name\":\"" + EscapeJsString(cat.skins[i].name) + "\"}";
+    }
     js += "]})}catch(e){}";
     return js;
 }
@@ -474,16 +549,21 @@ std::string BuildCatalogScript(const GunsCatalog& cat)
 std::string BuildStateScript(const UiStateSnapshot& st)
 {
     std::string js = "try{if(window.__wsguns&&window.__wsguns.setState)window.__wsguns.setState({";
-    js += "en:" + std::string(st.enabled ? "1" : "0");
+    js += "mode:\"" + EscapeJsString(SanitizeMode(st.mode)) + "\"";
+    js += ",en:" + std::string(st.enabled ? "1" : "0");
+    js += ",sen:" + std::string(st.skinsEnabled ? "1" : "0");
     js += ",sz:" + std::to_string(SanitizeSizePx(st.sizePx));
     js += ",bg:\"" + EscapeJsString(SanitizeBg(st.bg)) + "\"";
     js += ",slot:\"" + EscapeJsString(IsKnownSlotId(st.activeSlot) ? st.activeSlot : std::string_view("default")) + "\"";
+    js += ",sw:\"" + EscapeJsString(IsSkinWeaponName(st.activeSkinWeapon) ? st.activeSkinWeapon : std::string_view("desert_eagle")) + "\"";
     js += ",flt:\"" + EscapeJsString(SanitizeFilter(st.filter)) + "\"";
     js += ",pg:" + std::to_string(std::max(0, st.page));
+    js += ",spg:" + std::to_string(std::max(0, st.skinPage));
     js += ",st:\"" + EscapeJsString(st.statusText) + "\"";
     js += ",cat:" + std::string(st.catalogLoaded ? "1" : "0");
     js += ",ach:" + std::string(st.atlasCrosshairsReady ? "1" : "0");
     js += ",asn:" + std::string(st.atlasSniperReady ? "1" : "0");
+    js += ",ask:" + std::string(st.atlasSkinsReady ? "1" : "0");
     js += ",busy:" + std::string(st.busy ? "1" : "0");
     js += ",def:\"" + EscapeJsString(st.slotDefault) + "\"";
     js += ",kill:\"" + EscapeJsString(st.slotKill) + "\"";
@@ -499,12 +579,24 @@ std::string BuildStateScript(const UiStateSnapshot& st)
     }
     js += "}";
 
+    js += ",skm:{";
+    bool firstSk = true;
+    for (const auto& kv : st.skinMap) {
+        if (!IsSkinWeaponName(kv.first) || !IsValidCrosshairId(kv.second)) continue;
+        if (!firstSk) js.push_back(',');
+        firstSk = false;
+        js += "\"" + EscapeJsString(kv.first) + "\":\"" + EscapeJsString(kv.second) + "\"";
+    }
+    js += "}";
+
     js += ",fav:";
     AppendJsonStrArray(js, st.favorites);
     js += ",cch:";
     AppendJsonStrArray(js, st.cachedCrosshairs);
     js += ",csn:";
     AppendJsonStrArray(js, st.cachedSnipers);
+    js += ",csk:";
+    AppendJsonStrArray(js, st.cachedSkins);
 
     js += "})}catch(e){}";
     return js;

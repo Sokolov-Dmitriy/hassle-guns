@@ -1,4 +1,4 @@
-#wsguns-modal{position:fixed;top:36px;left:50%;margin-left:-380px;width:760px;background-color:#0D1318;border:1px solid #303B42;border-radius:4px;box-shadow:0 20px 56px rgba(0,0,0,0.86);font-family:'Hassle Open Sans',sans-serif;color:#DCE3EA;font-size:13px;user-select:none;box-sizing:border-box;overflow:hidden}
+#wsguns-modal{position:fixed;top:32px;left:50%;margin-left:-380px;width:760px;background-color:#0D1318;border:1px solid #303B42;border-radius:4px;box-shadow:0 20px 56px rgba(0,0,0,0.86);font-family:'Hassle Open Sans',sans-serif;color:#DCE3EA;font-size:13px;user-select:none;box-sizing:border-box;overflow:hidden}
 #wsguns-modal div{box-sizing:border-box}
 .wsg-top{height:2px;width:100%;background-color:#00D9E8}
 .wsg-hdr{display:flex;flex-direction:row;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #212A31;background-color:#11181E}
@@ -7,6 +7,10 @@
 .wsg-hdr-ttl{font-size:14px;font-weight:700;color:#FFFFFF;line-height:1.2}
 .wsg-hdr-sub{font-size:11px;color:#89949F;margin-top:2px}
 .wsg-hdr-r{display:flex;flex-direction:row;align-items:center}
+.wsg-mode-tabs{display:flex;flex-direction:row;align-items:center;margin-right:10px;background-color:#0A0F14;border:1px solid #26313A;border-radius:4px;padding:2px}
+.wsg-mtab{padding:4px 10px;border-radius:3px;font-size:11px;font-weight:700;color:#89949F;cursor:pointer}
+.wsg-mtab:hover{color:#FFFFFF}
+.wsg-mtab--on{background-color:rgba(0,217,232,0.16);color:#00D9E8}
 .wsg-btn-sm{height:26px;padding:0 10px;border-radius:4px;background-color:#182027;border:1px solid #303B42;color:#DCE3EA;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;cursor:pointer;margin-right:8px}
 .wsg-btn-sm:hover{border-color:#00D9E8;color:#FFFFFF}
 .wsg-x{width:26px;height:26px;border-radius:4px;background-color:#182027;border:1px solid #303B42;color:#89949F;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
@@ -60,6 +64,11 @@
 .wsg-sn-click{width:160px;height:90px;cursor:pointer;display:flex;align-items:center;justify-content:center}
 .wsg-sn-box{width:160px;height:90px;border-radius:3px;overflow:hidden;border:1px solid #26313A}
 .wsg-sn-name{width:100%;font-size:11px;font-weight:600;color:#DCE3EA;text-align:center;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.wsg-sk-card{width:116px;height:142px;margin:3px;border-radius:4px;background-color:#131A21;border:1px solid #222C34;position:relative;display:flex;flex-direction:column;align-items:center;padding:5px;overflow:hidden;cursor:pointer}
+.wsg-sk-card:hover{border-color:#3E5462}
+.wsg-sk-card--active{border-color:#00D9E8;background-color:rgba(0,217,232,0.12)}
+.wsg-sk-box{width:104px;height:104px;border-radius:3px;overflow:hidden;border:1px solid #26313A;display:flex;align-items:center;justify-content:center}
+.wsg-sk-name{width:100%;font-size:11px;font-weight:600;color:#DCE3EA;text-align:center;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .wsg-pager{display:flex;flex-direction:row;align-items:center;justify-content:space-between;margin-top:8px}
 .wsg-pg-btns{display:flex;flex-direction:row;align-items:center}
 .wsg-pg-txt{font-size:12px;font-weight:600;color:#DCE3EA;margin:0 10px}

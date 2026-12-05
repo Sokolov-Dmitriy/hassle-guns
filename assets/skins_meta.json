@@ -1,0 +1,146 @@
+[
+  {
+    "id": "01",
+    "slug": "gold_carbon",
+    "name": "Gold Carbon",
+    "file": "01_gold_carbon.png"
+  },
+  {
+    "id": "02",
+    "slug": "pure_gold",
+    "name": "24K Gold",
+    "file": "02_pure_gold.png"
+  },
+  {
+    "id": "03",
+    "slug": "black_carbon",
+    "name": "Stealth Carbon",
+    "file": "03_black_carbon.png"
+  },
+  {
+    "id": "04",
+    "slug": "asiimov",
+    "name": "Asiimov",
+    "file": "04_asiimov.png"
+  },
+  {
+    "id": "05",
+    "slug": "fade_rainbow",
+    "name": "Fade",
+    "file": "05_fade_rainbow.png"
+  },
+  {
+    "id": "06",
+    "slug": "case_hardened",
+    "name": "Case Hardened",
+    "file": "06_case_hardened.png"
+  },
+  {
+    "id": "07",
+    "slug": "crimson_web",
+    "name": "Crimson Web",
+    "file": "07_crimson_web.png"
+  },
+  {
+    "id": "08",
+    "slug": "doppler_ruby",
+    "name": "Ruby Doppler",
+    "file": "08_doppler_ruby.png"
+  },
+  {
+    "id": "09",
+    "slug": "doppler_sapphire",
+    "name": "Sapphire Doppler",
+    "file": "09_doppler_sapphire.png"
+  },
+  {
+    "id": "10",
+    "slug": "doppler_emerald",
+    "name": "Emerald Doppler",
+    "file": "10_doppler_emerald.png"
+  },
+  {
+    "id": "11",
+    "slug": "damascus_steel",
+    "name": "Damascus Steel",
+    "file": "11_damascus_steel.png"
+  },
+  {
+    "id": "12",
+    "slug": "tiger_tooth",
+    "name": "Tiger Tooth",
+    "file": "12_tiger_tooth.png"
+  },
+  {
+    "id": "13",
+    "slug": "cyber_neon",
+    "name": "Cyber Neon",
+    "file": "13_cyber_neon.png"
+  },
+  {
+    "id": "14",
+    "slug": "printstream",
+    "name": "Printstream",
+    "file": "14_printstream.png"
+  },
+  {
+    "id": "15",
+    "slug": "camo_digital",
+    "name": "Digital Urban",
+    "file": "15_camo_digital.png"
+  },
+  {
+    "id": "16",
+    "slug": "camo_woodland",
+    "name": "Woodland Tactical",
+    "file": "16_camo_woodland.png"
+  },
+  {
+    "id": "17",
+    "slug": "camo_winter",
+    "name": "Arctic Frost",
+    "file": "17_camo_winter.png"
+  },
+  {
+    "id": "18",
+    "slug": "camo_desert",
+    "name": "Desert Sand",
+    "file": "18_camo_desert.png"
+  },
+  {
+    "id": "19",
+    "slug": "lava_magma",
+    "name": "Magma Flow",
+    "file": "19_lava_magma.png"
+  },
+  {
+    "id": "20",
+    "slug": "ice_crystal",
+    "name": "Glacier Ice",
+    "file": "20_ice_crystal.png"
+  },
+  {
+    "id": "21",
+    "slug": "galaxy_nebula",
+    "name": "Cosmic Nebula",
+    "file": "21_galaxy_nebula.png"
+  },
+  {
+    "id": "22",
+    "slug": "toxic_acid",
+    "name": "Toxic Biohazard",
+    "file": "22_toxic_acid.png"
+  },
+  {
+    "id": "23",
+    "slug": "chrome_silver",
+    "name": "Liquid Chrome",
+    "file": "23_chrome_silver.png"
+  },
+  {
+    "id": "24",
+    "slug": "royal_violet",
+    "name": "Royal Amethyst",
+    "file": "24_royal_violet.png"
+  }
+]
