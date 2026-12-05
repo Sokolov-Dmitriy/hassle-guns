@@ -1,119 +1,143 @@
 <div id="wsguns-modal" class="wsg-bg-dark">
- <div class="wsg-top"></div>
- <div class="wsg-hdr">
-  <div class="wsg-hdr-l">
-   <div class="wsg-hdr-ico">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#00D9E8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="7"/><line x1="12" y1="17" x2="12" y2="22"/><line x1="2" y1="12" x2="7" y2="12"/><line x1="17" y1="12" x2="22" y2="12"/></svg>
+ <div id="wsg-navbar" class="cry-pill-nav">
+  <div class="wsg-brand">
+   <div class="wsg-brand-sq">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+     <circle cx="12" cy="12" r="7" stroke="#FFFFFF" stroke-width="2"/>
+     <path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+     <circle cx="12" cy="12" r="2" fill="#FFFFFF"/>
+    </svg>
    </div>
-   <div>
-    <div class="wsg-hdr-ttl">Оружейная: прицелы и 3D-скины</div>
-    <div class="wsg-hdr-sub">520 прицелов, 12 снайперок и 24 бесшовных 3D-скина</div>
+   <div class="wsg-brand-title">Кастомизация оружия</div>
+  </div>
+  <div class="wsg-nav-tabs">
+   <div id="wsg-m-xhair" class="wsg-pill-tab active" data-ws-action="mode" data-ws-payload="xhair">
+    <span>Прицелы</span>
+    <span id="wsg-cnt-ch" class="wsg-tab-badge">532</span>
+   </div>
+   <div id="wsg-m-skins" class="wsg-pill-tab" data-ws-action="mode" data-ws-payload="skins">
+    <span>Оружие</span>
+    <span id="wsg-cnt-sk" class="wsg-tab-badge">24</span>
    </div>
   </div>
-  <div class="wsg-hdr-r">
-   <div class="wsg-mode-tabs">
-    <div id="wsg-m-xhair" class="wsg-mtab wsg-mtab--on" data-ws-action="mode" data-ws-payload="xhair">Прицелы</div>
-    <div id="wsg-m-skins" class="wsg-mtab" data-ws-action="mode" data-ws-payload="skins">3D-скины оружия</div>
+  <div class="wsg-nav-right">
+   <div class="wsg-nav-btn" data-ws-action="refresh">
+    <span class="wsg-nav-btn-ico">
+     <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M21 3v6h-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+     </svg>
+    </span>
+    <span>Обновить</span>
    </div>
-   <div class="wsg-btn-sm" data-ws-action="refresh">Обновить базу</div>
-   <div class="wsg-x" data-ws-action="close">X</div>
+   <div class="wsg-nav-close" data-ws-action="close">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+     <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>
+   </div>
   </div>
  </div>
- <div class="wsg-body">
-  <div id="wsg-pane-xhair">
-   <div class="wsg-bar">
-    <div class="wsg-bar-grp">
+
+ <div id="wsg-body">
+  <div id="wsg-pane-xhair" class="wsg-pane">
+   <div class="wsg-toolbar cry-flat">
+    <div class="wsg-bar-l">
      <div class="wsg-lbl">Замена прицелов</div>
-     <div id="wsg-tgl" class="wsg-tgl wsg-tgl--on" data-ws-action="toggle"><div class="wsg-tgl-k"></div></div>
+     <div id="wsg-tgl" class="wsg-tgl on" data-ws-action="toggle"><div class="wsg-tgl-knob"></div></div>
      <div class="wsg-lbl">Размер</div>
      <div class="wsg-step" data-ws-action="size_dec">-</div>
-     <div id="wsg-sz">48 px</div>
+     <div id="wsg-sz" class="wsg-sz-val">48 px</div>
      <div class="wsg-step" data-ws-action="size_inc">+</div>
     </div>
-    <div class="wsg-seg">
+    <div class="wsg-bar-r">
      <div class="wsg-lbl">Фон:</div>
-     <div id="wsg-bg-dark" class="wsg-pill wsg-pill--on" data-ws-action="bg" data-ws-payload="dark">Тёмный</div>
-     <div id="wsg-bg-light" class="wsg-pill" data-ws-action="bg" data-ws-payload="light">Светлый</div>
-     <div id="wsg-bg-game" class="wsg-pill" data-ws-action="bg" data-ws-payload="game">Игровой</div>
+     <div class="wsg-seg">
+      <div id="wsg-bg-dark" class="wsg-seg-btn active" data-ws-action="bg" data-ws-payload="dark">Тёмный</div>
+      <div id="wsg-bg-light" class="wsg-seg-btn" data-ws-action="bg" data-ws-payload="light">Светлый</div>
+      <div id="wsg-bg-game" class="wsg-seg-btn" data-ws-action="bg" data-ws-payload="game">Игровой</div>
+     </div>
     </div>
    </div>
-   <div class="wsg-slots">
-    <div class="wsg-slot-list">
-     <div id="wsg-sl-default" class="wsg-pill wsg-pill--on" data-ws-action="slot" data-ws-payload="default">Основной<div class="wsg-dot"></div></div>
-     <div id="wsg-sl-kill" class="wsg-pill" data-ws-action="slot" data-ws-payload="kill">Убийство<div class="wsg-dot"></div></div>
-     <div id="wsg-sl-sniper" class="wsg-pill" data-ws-action="slot" data-ws-payload="sniper">Снайперка<div class="wsg-dot"></div></div>
-     <div id="wsg-sl-24" class="wsg-pill" data-ws-action="slot" data-ws-payload="24">Deagle<div class="wsg-dot"></div></div>
-     <div id="wsg-sl-31" class="wsg-pill" data-ws-action="slot" data-ws-payload="31">M4<div class="wsg-dot"></div></div>
-     <div id="wsg-sl-30" class="wsg-pill" data-ws-action="slot" data-ws-payload="30">AK-47<div class="wsg-dot"></div></div>
-     <div id="wsg-sl-25" class="wsg-pill" data-ws-action="slot" data-ws-payload="25">Shotgun<div class="wsg-dot"></div></div>
-     <div id="wsg-sl-29" class="wsg-pill" data-ws-action="slot" data-ws-payload="29">MP5<div class="wsg-dot"></div></div>
-     <div id="wsg-sl-33" class="wsg-pill" data-ws-action="slot" data-ws-payload="33">Rifle<div class="wsg-dot"></div></div>
-    </div>
-    <div class="wsg-slot-acts">
-     <div class="wsg-btn-warn" data-ws-action="clear_slot">Сбросить слот</div>
-     <div class="wsg-btn-warn" data-ws-action="clear_all">Сбросить все</div>
-    </div>
-   </div>
+
    <div class="wsg-subbar">
-    <div class="wsg-seg">
-     <div id="wsg-fl-all" class="wsg-pill wsg-pill--on" style="margin-left:0;margin-right:4px" data-ws-action="filter" data-ws-payload="all">Все</div>
-     <div id="wsg-fl-fav" class="wsg-pill" style="margin-left:0;margin-right:4px" data-ws-action="filter" data-ws-payload="fav">Избранное</div>
-     <div id="wsg-fl-cached" class="wsg-pill" style="margin-left:0" data-ws-action="filter" data-ws-payload="cached">Скачанные</div>
+    <div class="wsg-subbar-l">
+     <div class="wsg-seg wsg-seg-gap">
+      <div id="wsg-ct-regular" class="wsg-seg-btn active accent" data-ws-action="ch_type" data-ws-payload="regular">Обычные (520)</div>
+      <div id="wsg-ct-sniper" class="wsg-seg-btn" data-ws-action="ch_type" data-ws-payload="sniper">Снайперские (12)</div>
+     </div>
+     <div class="wsg-seg">
+      <div id="wsg-fl-all" class="wsg-seg-btn active" data-ws-action="filter" data-ws-payload="all">Все</div>
+      <div id="wsg-fl-fav" class="wsg-seg-btn" data-ws-action="filter" data-ws-payload="fav">
+       <span class="wsg-ico-mr">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="#FBBF24">
+         <path d="M12 2.5l2.9 5.88 6.5.94-4.7 4.58 1.11 6.48L12 17.32l-5.81 3.06 1.11-6.48-4.7-4.58 6.5-.94L12 2.5z" stroke="#FBBF24" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+       </span>
+       <span>Избранное</span>
+      </div>
+      <div id="wsg-fl-assigned" class="wsg-seg-btn" data-ws-action="filter" data-ws-payload="assigned">Установленные</div>
+     </div>
     </div>
-    <div id="wsg-active-info" class="wsg-info-txt">Слот: Основной (не задан)</div>
+    <div class="wsg-subbar-r">
+     <div class="wsg-stat-pill">
+      <div class="wsg-stat-dot"></div>
+      <span id="wsg-ch-stat">Назначено: 0 из 12</span>
+     </div>
+     <div class="wsg-btn-danger" data-ws-action="clear_all">Сбросить все</div>
+    </div>
    </div>
-   <div id="wsg-grid" class="wsg-grid">
+
+   <div id="wsg-grid" class="wsg-grid-box cry-flat cry-scroll">
     <div class="wsg-empty">Загрузка каталога прицелов...</div>
    </div>
+
+   <div id="wsg-ch-footer" class="wsg-footer">
+    <span></span>
+    <div class="wsg-pager">
+     <div class="wsg-pg-btn" data-ws-action="page" data-ws-payload="first">&lt;&lt;</div>
+     <div class="wsg-pg-btn" data-ws-action="page" data-ws-payload="prev">&lt;</div>
+     <div id="wsg-pg-lbl" class="wsg-pg-txt">Стр. 1 / 1</div>
+     <div class="wsg-pg-btn" data-ws-action="page" data-ws-payload="next">&gt;</div>
+     <div class="wsg-pg-btn" data-ws-action="page" data-ws-payload="last">&gt;&gt;</div>
+    </div>
+   </div>
   </div>
-  <div id="wsg-pane-skins" style="display:none">
-   <div class="wsg-bar">
-    <div class="wsg-bar-grp">
+
+  <div id="wsg-pane-skins" class="wsg-pane" style="display:none">
+   <div class="wsg-toolbar cry-flat">
+    <div class="wsg-bar-l">
      <div class="wsg-lbl">3D-скины оружия</div>
-     <div id="wsg-sk-tgl" class="wsg-tgl wsg-tgl--on" data-ws-action="toggle_skins"><div class="wsg-tgl-k"></div></div>
-     <div id="wsg-sk-info" class="wsg-info-txt">Оружие: Deagle (не задан)</div>
+     <div id="wsg-sk-tgl" class="wsg-tgl on" data-ws-action="toggle_skins"><div class="wsg-tgl-knob"></div></div>
+     <div class="wsg-stat-pill" style="margin-right:0">
+      <div class="wsg-stat-dot"></div>
+      <span id="wsg-sk-stat">Установлено: 0 из 18 пушек</span>
+     </div>
     </div>
-    <div class="wsg-seg">
-     <div class="wsg-btn-warn" data-ws-action="clear_skin">Сбросить пушку</div>
-     <div class="wsg-btn-warn" data-ws-action="clear_all_skins">Сбросить все скины</div>
-    </div>
-   </div>
-   <div class="wsg-slots">
-    <div class="wsg-slot-list">
-     <div id="wsg-sw-desert_eagle" class="wsg-pill wsg-pill--on" data-ws-action="skin_weapon" data-ws-payload="desert_eagle">Deagle<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-ak47" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="ak47">AK-47<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-m4" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="m4">M4<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-sniper" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="sniper">Sniper<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-chromegun" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="chromegun">Shotgun<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-shotgspa" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="shotgspa">SPAS-12<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-mp5lng" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="mp5lng">MP5<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-colt45" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="colt45">Colt 45<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-silenced" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="silenced">Silenced<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-uzi" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="uzi">Uzi<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-tec9" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="tec9">Tec-9<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-cuntgun" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="cuntgun">Rifle<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-knifecur" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="knifecur">Нож<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-katana" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="katana">Катана<div class="wsg-dot"></div></div>
-     <div id="wsg-sw-bat" class="wsg-pill" data-ws-action="skin_weapon" data-ws-payload="bat">Бита<div class="wsg-dot"></div></div>
+    <div class="wsg-bar-r">
+     <div class="wsg-seg wsg-seg-gap">
+      <div id="wsg-skfl-all" class="wsg-seg-btn active" data-ws-action="skin_filter" data-ws-payload="all">Все (24)</div>
+      <div id="wsg-skfl-fav" class="wsg-seg-btn" data-ws-action="skin_filter" data-ws-payload="fav">
+       <span class="wsg-ico-mr">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="#FBBF24">
+         <path d="M12 2.5l2.9 5.88 6.5.94-4.7 4.58 1.11 6.48L12 17.32l-5.81 3.06 1.11-6.48-4.7-4.58 6.5-.94L12 2.5z" stroke="#FBBF24" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+       </span>
+       <span>Избранное</span>
+      </div>
+      <div id="wsg-skfl-assigned" class="wsg-seg-btn" data-ws-action="skin_filter" data-ws-payload="assigned">Установленные</div>
+     </div>
+     <div class="wsg-btn-danger" data-ws-action="clear_all_skins">Сбросить все</div>
     </div>
    </div>
-   <div id="wsg-sk-grid" class="wsg-grid">
+
+   <div id="wsg-sk-grid" class="wsg-grid-box cry-flat cry-scroll">
     <div class="wsg-empty">Загрузка каталога 3D-скинов...</div>
    </div>
   </div>
-  <div class="wsg-pager">
-   <div class="wsg-info-txt">Зелёная точка = уже скачан в локальный кэш</div>
-   <div class="wsg-pg-btns">
-    <div class="wsg-btn-sm" data-ws-action="page" data-ws-payload="first">&lt;&lt;</div>
-    <div class="wsg-btn-sm" data-ws-action="page" data-ws-payload="prev">&lt;</div>
-    <div id="wsg-pg-lbl" class="wsg-pg-txt">Стр. 1 / 1</div>
-    <div class="wsg-btn-sm" data-ws-action="page" data-ws-payload="next">&gt;</div>
-    <div class="wsg-btn-sm" style="margin-right:0" data-ws-action="page" data-ws-payload="last">&gt;&gt;</div>
-   </div>
-  </div>
  </div>
- <div class="wsg-ftr">
-  <div id="wsg-st">Готово</div>
-  <div>Esc - закрыть | /ws_sokolovds_guns_open</div>
+
+ <div id="wsg-picker-wrap">
+  <div id="wsg-picker-bg" data-ws-action="close_picker"></div>
+  <div id="wsg-picker"></div>
  </div>
 </div>

@@ -19,9 +19,6 @@ inline constexpr const char* kAssetsBaseUrl =
     "https://raw.githubusercontent.com/Sokolov-Dmitriy/hassle-guns/master/assets/";
 inline constexpr const char* kSettingsPageId = "guns_settings";
 
-inline constexpr const char* kCtrlEnabled = "guns_enabled";
-inline constexpr const char* kCtrlSkinsEnabled = "guns_skins_enabled";
-inline constexpr const char* kCtrlSize = "guns_size";
 inline constexpr const char* kCtrlOpen = "guns_open";
 
 inline constexpr const char* kPrefEnabled = "enabled";
@@ -34,11 +31,14 @@ inline constexpr const char* kPrefSlotSniper = "slot_sniper";
 inline constexpr const char* kPrefSlotWeapons = "slot_weapons";
 inline constexpr const char* kPrefSkinMap = "skin_map";
 inline constexpr const char* kPrefFavorites = "favorites";
+inline constexpr const char* kPrefFavSniper = "favorites_sniper";
+inline constexpr const char* kPrefFavSkins = "favorites_skins";
 
 inline constexpr int kMinSizePx = 16;
 inline constexpr int kMaxSizePx = 256;
 inline constexpr int kDefaultSizePx = 48;
 inline constexpr int kSizeStepPx = 4;
+inline constexpr size_t kCrosshairsPerPage = 32u;
 
 inline constexpr size_t kAtlasChunkBytes = 42000u;
 inline constexpr size_t kMaxPngBytes = 2u * 1024u * 1024u;
@@ -55,10 +55,15 @@ struct WeaponSlotDef {
 
 inline constexpr WeaponSlotDef kWeaponSlots[] = {
     {"24", "Deagle"},
-    {"31", "M4"},
     {"30", "AK-47"},
+    {"31", "M4"},
     {"25", "Shotgun"},
+    {"27", "SPAS-12"},
+    {"26", "Sawed-off"},
     {"29", "MP5"},
+    {"22", "Colt 45"},
+    {"23", "Silenced"},
+    {"28", "Uzi"},
     {"33", "Rifle"},
 };
 
@@ -69,15 +74,18 @@ inline constexpr WeaponSlotDef kSkinWeapons[] = {
     {"sniper", "Sniper"},
     {"chromegun", "Shotgun"},
     {"shotgspa", "SPAS-12"},
+    {"sawnoff", "Sawed-off"},
     {"mp5lng", "MP5"},
     {"colt45", "Colt 45"},
     {"silenced", "Silenced"},
     {"uzi", "Uzi"},
-    {"tec9", "Tec-9"},
     {"cuntgun", "Rifle"},
     {"knifecur", "Нож"},
-    {"katana", "Катана"},
     {"bat", "Бита"},
+    {"brassknuckle", "Кастет"},
+    {"shovel", "Лопата"},
+    {"nitestick", "Дубинка"},
+    {"poolcue", "Кий"},
 };
 
 struct AtlasMeta {
@@ -126,25 +134,23 @@ struct GunsCatalog {
 
 struct UiStateSnapshot {
     std::string mode = "xhair";
+    std::string chType = "regular";
     bool enabled = true;
     bool skinsEnabled = true;
     int sizePx = kDefaultSizePx;
     std::string bg = "dark";
-    std::string activeSlot = "default";
-    std::string activeSkinWeapon = "desert_eagle";
     std::string filter = "all";
+    std::string skinFilter = "all";
     int page = 0;
-    int skinPage = 0;
+    std::string pickerKind;
+    std::string pickerId;
     std::string statusText;
-    std::string slotDefault;
-    std::string slotKill;
     std::string slotSniper;
     std::map<std::string, std::string> slotWeapons;
     std::map<std::string, std::string> skinMap;
     std::vector<std::string> favorites;
-    std::vector<std::string> cachedCrosshairs;
-    std::vector<std::string> cachedSnipers;
-    std::vector<std::string> cachedSkins;
+    std::vector<std::string> favSniper;
+    std::vector<std::string> favSkins;
     bool catalogLoaded = false;
     bool atlasCrosshairsReady = false;
     bool atlasSniperReady = false;
@@ -170,6 +176,9 @@ int ClampSizePx(double raw);
 std::string SanitizeBg(std::string_view bg);
 std::string SanitizeFilter(std::string_view f);
 std::string SanitizeMode(std::string_view mode);
+std::string SanitizeChType(std::string_view t);
+std::string SanitizePickerKind(std::string_view k);
+bool ParseTaggedId(std::string_view payload, std::string& outKind, std::string& outId);
 
 std::map<std::string, std::string> ParseWeaponMap(std::string_view text);
 std::string SerializeWeaponMap(const std::map<std::string, std::string>& m);

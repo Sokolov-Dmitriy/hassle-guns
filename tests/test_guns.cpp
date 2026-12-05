@@ -125,20 +125,50 @@ TEST_CASE("PNG validation and Base64 encoding")
 
 TEST_CASE("slot ids, skin weapons, maps and favorites")
 {
-    CHECK(wsguns::IsKnownSlotId("default"));
-    CHECK(wsguns::IsKnownSlotId("kill"));
+    CHECK_FALSE(wsguns::IsKnownSlotId("default"));
+    CHECK_FALSE(wsguns::IsKnownSlotId("kill"));
     CHECK(wsguns::IsKnownSlotId("sniper"));
     CHECK(wsguns::IsKnownSlotId("24"));
+    CHECK(wsguns::IsKnownSlotId("26"));
+    CHECK(wsguns::IsKnownSlotId("27"));
+    CHECK(wsguns::IsKnownSlotId("22"));
+    CHECK(wsguns::IsKnownSlotId("23"));
+    CHECK(wsguns::IsKnownSlotId("28"));
     CHECK_FALSE(wsguns::IsKnownSlotId("999"));
     CHECK_FALSE(wsguns::IsWeaponSlotId("default"));
 
     CHECK(wsguns::IsSkinWeaponName("desert_eagle"));
     CHECK(wsguns::IsSkinWeaponName("ak47"));
-    CHECK(wsguns::IsSkinWeaponName("katana"));
+    CHECK(wsguns::IsSkinWeaponName("sawnoff"));
+    CHECK(wsguns::IsSkinWeaponName("brassknuckle"));
+    CHECK_FALSE(wsguns::IsSkinWeaponName("tec9"));
     CHECK_FALSE(wsguns::IsSkinWeaponName("rpg"));
 
     CHECK(wsguns::SanitizeMode("skins") == "skins");
     CHECK(wsguns::SanitizeMode("other") == "xhair");
+    CHECK(wsguns::SanitizeChType("sniper") == "sniper");
+    CHECK(wsguns::SanitizeChType("regular") == "regular");
+    CHECK(wsguns::SanitizeChType("other") == "regular");
+    CHECK(wsguns::SanitizeFilter("all") == "all");
+    CHECK(wsguns::SanitizeFilter("fav") == "fav");
+    CHECK(wsguns::SanitizeFilter("assigned") == "assigned");
+    CHECK(wsguns::SanitizeFilter("cached") == "all");
+    CHECK(wsguns::SanitizePickerKind("ch") == "ch");
+    CHECK(wsguns::SanitizePickerKind("sn") == "sn");
+    CHECK(wsguns::SanitizePickerKind("sk") == "sk");
+    CHECK(wsguns::SanitizePickerKind("other").empty());
+
+    std::string tk, tid;
+    REQUIRE(wsguns::ParseTaggedId("ch:549", tk, tid));
+    CHECK(tk == "ch");
+    CHECK(tid == "549");
+    REQUIRE(wsguns::ParseTaggedId("desert_eagle:04", tk, tid));
+    CHECK(tk == "desert_eagle");
+    CHECK(tid == "04");
+    CHECK_FALSE(wsguns::ParseTaggedId("bad", tk, tid));
+    CHECK_FALSE(wsguns::ParseTaggedId(":549", tk, tid));
+    CHECK_FALSE(wsguns::ParseTaggedId("ch:", tk, tid));
+    CHECK_FALSE(wsguns::ParseTaggedId("ch:bad/id", tk, tid));
 
     CHECK(wsguns::SanitizeSizePx(16) == 16);
     CHECK(wsguns::SanitizeSizePx(15) == wsguns::kDefaultSizePx);
@@ -203,10 +233,19 @@ TEST_CASE("catalog JSON parsing (with and without skins) and JS builders")
     CHECK(pageHtml.size() < wsguns::kMaxUiPayloadBytes);
     CHECK(pageHtml.find("<script") == std::string::npos);
     CHECK(pageHtml.find("wsguns-modal") != std::string::npos);
+    CHECK(pageHtml.find("Прицелы") != std::string::npos);
+    CHECK(pageHtml.find("Оружие") != std::string::npos);
+    CHECK(pageHtml.find("Основной") == std::string::npos);
+    CHECK(pageHtml.find("Убийство") == std::string::npos);
+    CHECK(pageHtml.find("display: grid") == std::string::npos);
+    CHECK(pageHtml.find("inline-flex") == std::string::npos);
+    CHECK(pageHtml.find("backdrop-filter") == std::string::npos);
 
     const std::string boot = wsguns::SettingsBootScript();
     CHECK(boot.size() < wsguns::kMaxUiPayloadBytes);
     CHECK(boot.find("(root);") != std::string::npos);
+    CHECK(boot.find("toggle_sniper") != std::string::npos);
+    CHECK(boot.find("__wsgunsDragBound") != std::string::npos);
 
     const std::string catJs = wsguns::BuildCatalogScript(cat);
     CHECK(catJs.size() < wsguns::kMaxUiPayloadBytes);
@@ -222,12 +261,24 @@ TEST_CASE("catalog JSON parsing (with and without skins) and JS builders")
 
     wsguns::UiStateSnapshot snap;
     snap.mode = "skins";
-    snap.slotDefault = "549";
+    snap.chType = "sniper";
+    snap.filter = "fav";
+    snap.skinFilter = "assigned";
+    snap.pickerKind = "sk";
+    snap.pickerId = "04";
+    snap.slotSniper = "01";
     snap.slotWeapons["24"] = "100";
     snap.skinMap["desert_eagle"] = "01";
-    snap.cachedSkins = {"01"};
     snap.favorites = {"549"};
+    snap.favSniper = {"01"};
+    snap.favSkins = {"04"};
     const std::string stJs = wsguns::BuildStateScript(snap);
     CHECK(stJs.size() < wsguns::kMaxUiPayloadBytes);
+    CHECK(stJs.find("cht:\"sniper\"") != std::string::npos);
+    CHECK(stJs.find("sflt:\"assigned\"") != std::string::npos);
+    CHECK(stJs.find("pk:\"sk\"") != std::string::npos);
+    CHECK(stJs.find("pid:\"04\"") != std::string::npos);
     CHECK(stJs.find("\"desert_eagle\":\"01\"") != std::string::npos);
+    CHECK(stJs.find("favs:[\"01\"]") != std::string::npos);
+    CHECK(stJs.find("favk:[\"04\"]") != std::string::npos);
 }

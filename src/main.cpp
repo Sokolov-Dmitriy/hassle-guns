@@ -59,23 +59,24 @@ struct PluginState {
     bool settingsOpen = false;
 
     std::string mode = "xhair";
+    std::string chType = "regular";
     bool enabled = true;
     bool skinsEnabled = true;
     int sizePx = wsguns::kDefaultSizePx;
     std::string bg = "dark";
-    std::string activeSlot = "default";
-    std::string activeSkinWeapon = "desert_eagle";
     std::string filter = "all";
+    std::string skinFilter = "all";
     int page = 0;
-    int skinPage = 0;
+    std::string pickerKind;
+    std::string pickerId;
     std::string statusText = "Готово";
 
-    std::string slotDefault;
-    std::string slotKill;
     std::string slotSniper;
     std::map<std::string, std::string> slotWeapons;
     std::map<std::string, std::string> skinMap;
     std::vector<std::string> favorites;
+    std::vector<std::string> favSniper;
+    std::vector<std::string> favSkins;
 
     wsguns::GunsCatalog catalog;
     bool catalogLoaded = false;
@@ -242,49 +243,28 @@ wsguns::UiStateSnapshot MakeSnapshotLocked()
 {
     wsguns::UiStateSnapshot snap;
     snap.mode = g_st.mode;
+    snap.chType = g_st.chType;
     snap.enabled = g_st.enabled;
     snap.skinsEnabled = g_st.skinsEnabled;
     snap.sizePx = g_st.sizePx;
     snap.bg = g_st.bg;
-    snap.activeSlot = g_st.activeSlot;
-    snap.activeSkinWeapon = g_st.activeSkinWeapon;
     snap.filter = g_st.filter;
+    snap.skinFilter = g_st.skinFilter;
     snap.page = g_st.page;
-    snap.skinPage = g_st.skinPage;
+    snap.pickerKind = g_st.pickerKind;
+    snap.pickerId = g_st.pickerId;
     snap.statusText = g_st.statusText;
-    snap.slotDefault = g_st.slotDefault;
-    snap.slotKill = g_st.slotKill;
     snap.slotSniper = g_st.slotSniper;
     snap.slotWeapons = g_st.slotWeapons;
     snap.skinMap = g_st.skinMap;
     snap.favorites = g_st.favorites;
+    snap.favSniper = g_st.favSniper;
+    snap.favSkins = g_st.favSkins;
     snap.catalogLoaded = g_st.catalogLoaded;
     snap.atlasCrosshairsReady = !g_st.chAtlasB64.empty();
     snap.atlasSniperReady = !g_st.snAtlasB64.empty();
     snap.atlasSkinsReady = !g_st.skAtlasB64.empty();
     snap.busy = g_st.fetchingCatalog || !g_st.inFlightItems.empty();
-
-    if (g_st.catalogLoaded && !g_st.dataDir.empty()) {
-        std::error_code ec;
-        for (const auto& it : g_st.catalog.crosshairs) {
-            const fs::path p = CachePathForRel(g_st.dataDir, it.file);
-            if (!p.empty() && fs::is_regular_file(p, ec)) {
-                snap.cachedCrosshairs.push_back(it.id);
-            }
-        }
-        for (const auto& it : g_st.catalog.sniper) {
-            const fs::path p = CachePathForRel(g_st.dataDir, it.file);
-            if (!p.empty() && fs::is_regular_file(p, ec)) {
-                snap.cachedSnipers.push_back(it.id);
-            }
-        }
-        for (const auto& it : g_st.catalog.skins) {
-            const fs::path p = CachePathForRel(g_st.dataDir, it.file);
-            if (!p.empty() && fs::is_regular_file(p, ec)) {
-                snap.cachedSkins.push_back(it.id);
-            }
-        }
-    }
     return snap;
 }
 
@@ -493,8 +473,6 @@ std::vector<SlotApplyReq> CollectConfiguredSlotsLocked()
         }
     };
 
-    addItem(WS_CROSSHAIR_DEFAULT, {}, g_st.slotDefault, "default", false);
-    addItem(WS_CROSSHAIR_KILL, {}, g_st.slotKill, "kill", false);
     addItem(WS_CROSSHAIR_SNIPER, {}, g_st.slotSniper, "sniper", true);
     for (const auto& kv : g_st.slotWeapons) {
         addItem(WS_CROSSHAIR_WEAPON, kv.first, kv.second, kv.first, false);
@@ -622,32 +600,40 @@ void ApplySlotWorker(const WsHostV1* host, const SlotApplyReq& req, bool allowDo
     PushUiState(host);
 
     StartHttpGet(host, url, [host, req, cachePath](uint32_t err, uint32_t status, std::string body) {
-        bool ok = false;
+        bool ok = true;
         std::string msg;
         if (err == WS_HTTP_OK && status == 200u &&
             wsguns::IsValidPngBytes(body.data(), body.size(), 2048u, wsguns::kMaxPngBytes)) {
             if (!cachePath.empty()) {
                 WriteFileBytes(cachePath, body);
             }
-            bool stillWanted = false;
+            struct Target {
+                uint32_t sdkSlot = WS_CROSSHAIR_WEAPON;
+                std::string wid;
+            };
+            std::vector<Target> targets;
             int curSize = wsguns::kDefaultSizePx;
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 curSize = g_st.sizePx;
                 if (g_st.enabled) {
-                    if (req.slotName == "default") stillWanted = (g_st.slotDefault == req.itemId);
-                    else if (req.slotName == "kill") stillWanted = (g_st.slotKill == req.itemId);
-                    else if (req.slotName == "sniper") stillWanted = (g_st.slotSniper == req.itemId);
-                    else if (wsguns::IsWeaponSlotId(req.slotName)) {
-                        auto it = g_st.slotWeapons.find(req.slotName);
-                        stillWanted = (it != g_st.slotWeapons.end() && it->second == req.itemId);
+                    if (req.sdkSlot == WS_CROSSHAIR_SNIPER) {
+                        if (g_st.slotSniper == req.itemId) {
+                            targets.push_back(Target{WS_CROSSHAIR_SNIPER, {}});
+                        }
+                    } else {
+                        for (const auto& kv : g_st.slotWeapons) {
+                            if (kv.second == req.itemId) {
+                                targets.push_back(Target{WS_CROSSHAIR_WEAPON, kv.first});
+                            }
+                        }
                     }
                 }
             }
-            if (stillWanted) {
-                ok = ApplyPngSpec(host, req.sdkSlot, req.weaponId, curSize, body);
-            } else {
-                ok = true;
+            for (const auto& t : targets) {
+                if (!ApplyPngSpec(host, t.sdkSlot, t.wid, curSize, body)) {
+                    ok = false;
+                }
             }
             msg = ok ? ("Применён прицел #" + req.itemId) : ("Ошибка применения #" + req.itemId);
         } else {
@@ -692,27 +678,30 @@ void ApplySkinWorker(const WsHostV1* host, const SkinApplyReq& req, bool allowDo
     PushUiState(host);
 
     StartHttpGet(host, url, [host, req, cachePath](uint32_t err, uint32_t status, std::string body) {
-        bool ok = false;
+        bool ok = true;
         std::string msg;
         if (err == WS_HTTP_OK && status == 200u &&
             wsguns::IsValidPngBytes(body.data(), body.size(), 2048u, wsguns::kMaxSkinPngBytes)) {
             if (!cachePath.empty()) {
                 WriteFileBytes(cachePath, body);
             }
-            bool stillWanted = false;
+            std::vector<std::string> targetWeapons;
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 if (g_st.skinsEnabled) {
-                    auto it = g_st.skinMap.find(req.weaponName);
-                    stillWanted = (it != g_st.skinMap.end() && it->second == req.skinId);
+                    for (const auto& kv : g_st.skinMap) {
+                        if (kv.second == req.skinId) {
+                            targetWeapons.push_back(kv.first);
+                        }
+                    }
                 }
             }
-            if (stillWanted) {
-                ok = ApplySkinPng(host, req.weaponName, body);
-            } else {
-                ok = true;
+            for (const auto& wn : targetWeapons) {
+                if (!ApplySkinPng(host, wn, body)) {
+                    ok = false;
+                }
             }
-            msg = ok ? ("Применён 3D-скин для " + req.weaponName) : ("Ошибка 3D-скина для " + req.weaponName);
+            msg = ok ? ("Применён 3D-скин #" + req.skinId) : ("Ошибка 3D-скина #" + req.skinId);
         } else {
             msg = "Ошибка загрузки скина #" + req.skinId + " (HTTP " + std::to_string(status) + ")";
         }
@@ -963,6 +952,8 @@ void HideSettingsModal(const WsHostV1* host)
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_st.settingsOpen = false;
+        g_st.pickerKind.clear();
+        g_st.pickerId.clear();
         ResetQueuedAtlasStatesLocked();
     }
     if (host && WS_HOST_HAS(host, ui_page_hide)) {
@@ -970,7 +961,7 @@ void HideSettingsModal(const WsHostV1* host)
     }
 }
 
-void SetEnabled(const WsHostV1* host, bool en, bool syncSettings)
+void SetEnabled(const WsHostV1* host, bool en)
 {
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -978,14 +969,11 @@ void SetEnabled(const WsHostV1* host, bool en, bool syncSettings)
         g_st.statusText = en ? "Замена прицелов включена" : "Замена прицелов выключена";
     }
     SavePrefNum(host, wsguns::kPrefEnabled, en ? 1.0 : 0.0);
-    if (syncSettings && WS_HOST_HAS(host, settings_set)) {
-        host->settings_set(host, wsguns::kCtrlEnabled, en ? 1.0 : 0.0);
-    }
     PushUiState(host);
     PostTask(host, [host]() { ApplyAllConfiguredWorker(host, /*allowDownload=*/true); });
 }
 
-void SetSkinsEnabled(const WsHostV1* host, bool en, bool syncSettings)
+void SetSkinsEnabled(const WsHostV1* host, bool en)
 {
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -993,14 +981,11 @@ void SetSkinsEnabled(const WsHostV1* host, bool en, bool syncSettings)
         g_st.statusText = en ? "3D-скины оружия включены" : "3D-скины оружия выключены";
     }
     SavePrefNum(host, wsguns::kPrefSkinsEnabled, en ? 1.0 : 0.0);
-    if (syncSettings && WS_HOST_HAS(host, settings_set)) {
-        host->settings_set(host, wsguns::kCtrlSkinsEnabled, en ? 1.0 : 0.0);
-    }
     PushUiState(host);
     PostTask(host, [host]() { ApplyAllSkinsWorker(host, /*allowDownload=*/true); });
 }
 
-void SetSizePx(const WsHostV1* host, double rawSize, bool syncSettings)
+void SetSizePx(const WsHostV1* host, double rawSize)
 {
     const int clamped = wsguns::ClampSizePx(rawSize);
     {
@@ -1009,56 +994,39 @@ void SetSizePx(const WsHostV1* host, double rawSize, bool syncSettings)
         g_st.statusText = "Размер прицела: " + std::to_string(clamped) + " px";
     }
     SavePrefNum(host, wsguns::kPrefSizePx, static_cast<double>(clamped));
-    if (syncSettings && WS_HOST_HAS(host, settings_set)) {
-        host->settings_set(host, wsguns::kCtrlSize, static_cast<double>(clamped));
-    }
     PushUiState(host);
     PostTask(host, [host]() { ApplyAllConfiguredWorker(host, /*allowDownload=*/false); });
 }
 
-void ClearActiveSlot(const WsHostV1* host)
+size_t CountFilteredRegularCrosshairsLocked()
 {
-    std::string slotName;
-    uint32_t sdkSlot = WS_CROSSHAIR_DEFAULT;
-    std::string wid;
-    std::string wmapStr;
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        slotName = g_st.activeSlot;
-        if (slotName == "default") {
-            g_st.slotDefault.clear();
-            sdkSlot = WS_CROSSHAIR_DEFAULT;
-        } else if (slotName == "kill") {
-            g_st.slotKill.clear();
-            sdkSlot = WS_CROSSHAIR_KILL;
-        } else if (slotName == "sniper") {
-            g_st.slotSniper.clear();
-            sdkSlot = WS_CROSSHAIR_SNIPER;
-        } else if (wsguns::IsWeaponSlotId(slotName)) {
-            g_st.slotWeapons.erase(slotName);
-            sdkSlot = WS_CROSSHAIR_WEAPON;
-            wid = slotName;
-            wmapStr = wsguns::SerializeWeaponMap(g_st.slotWeapons);
-        }
-        g_st.statusText = "Слот очищен";
-    }
-    if (slotName == "default") SavePrefStr(host, wsguns::kPrefSlotDefault, "");
-    else if (slotName == "kill") SavePrefStr(host, wsguns::kPrefSlotKill, "");
-    else if (slotName == "sniper") SavePrefStr(host, wsguns::kPrefSlotSniper, "");
-    else if (wsguns::IsWeaponSlotId(slotName)) SavePrefStr(host, wsguns::kPrefSlotWeapons, wmapStr);
+    if (!g_st.catalogLoaded) return 0u;
+    if (g_st.filter == "all") return g_st.catalog.crosshairs.size();
 
-    if (host && WS_HOST_HAS(host, crosshair_clear)) {
-        host->crosshair_clear(host, sdkSlot, wid.empty() ? nullptr : wid.c_str());
+    size_t n = 0u;
+    for (const auto& it : g_st.catalog.crosshairs) {
+        if (g_st.filter == "fav") {
+            if (std::find(g_st.favorites.begin(), g_st.favorites.end(), it.id) != g_st.favorites.end()) {
+                ++n;
+            }
+        } else if (g_st.filter == "assigned") {
+            bool used = false;
+            for (const auto& kv : g_st.slotWeapons) {
+                if (kv.second == it.id) {
+                    used = true;
+                    break;
+                }
+            }
+            if (used) ++n;
+        }
     }
-    PushUiState(host);
+    return n;
 }
 
 void ClearAllSlots(const WsHostV1* host)
 {
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_st.slotDefault.clear();
-        g_st.slotKill.clear();
         g_st.slotSniper.clear();
         g_st.slotWeapons.clear();
         g_st.statusText = "Все прицелы сброшены";
@@ -1069,24 +1037,6 @@ void ClearAllSlots(const WsHostV1* host)
     SavePrefStr(host, wsguns::kPrefSlotWeapons, "");
     if (host && WS_HOST_HAS(host, crosshair_clear)) {
         host->crosshair_clear(host, WS_CROSSHAIR_ALL, nullptr);
-    }
-    PushUiState(host);
-}
-
-void ClearActiveSkin(const WsHostV1* host)
-{
-    std::string weaponName;
-    std::string mapStr;
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        weaponName = g_st.activeSkinWeapon;
-        g_st.skinMap.erase(weaponName);
-        mapStr = wsguns::SerializeSkinMap(g_st.skinMap);
-        g_st.statusText = "Скин сброшен для " + weaponName;
-    }
-    SavePrefStr(host, wsguns::kPrefSkinMap, mapStr);
-    if (host && WS_HOST_HAS(host, weapon_skin_clear) && !weaponName.empty()) {
-        host->weapon_skin_clear(host, weaponName.c_str());
     }
     PushUiState(host);
 }
@@ -1105,82 +1055,251 @@ void ClearAllSkins(const WsHostV1* host)
     PushUiState(host);
 }
 
-void SelectCrosshairItem(const WsHostV1* host, std::string_view itemId)
+void ToggleCrosshairWeapon(const WsHostV1* host, std::string_view weaponId, std::string_view chId)
 {
-    if (!wsguns::IsValidCrosshairId(itemId)) return;
+    if (!wsguns::IsWeaponSlotId(weaponId) || !wsguns::IsValidCrosshairId(chId)) return;
+    bool removed = false;
+    std::string wmapStr;
     SlotApplyReq req;
-    const char* prefKey = nullptr;
-    std::string prefVal;
+    const std::string wid(weaponId);
+    const std::string cid(chId);
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_st.catalogLoaded) {
             g_st.statusText = "Каталог ещё не загружен";
             return;
         }
-        req.slotName = g_st.activeSlot;
-        req.itemId = std::string(itemId);
-        if (req.slotName == "sniper") {
-            const auto* sn = wsguns::FindSniper(g_st.catalog, itemId);
-            if (!sn) return;
-            req.sdkSlot = WS_CROSSHAIR_SNIPER;
-            req.relFile = sn->file;
-            g_st.slotSniper = req.itemId;
-            prefKey = wsguns::kPrefSlotSniper;
-            prefVal = req.itemId;
+        const auto* ch = wsguns::FindCrosshair(g_st.catalog, cid);
+        if (!ch) return;
+        auto it = g_st.slotWeapons.find(wid);
+        if (it != g_st.slotWeapons.end() && it->second == cid) {
+            g_st.slotWeapons.erase(it);
+            removed = true;
+            g_st.statusText = "Прицел #" + cid + " снят с оружия";
         } else {
-            const auto* ch = wsguns::FindCrosshair(g_st.catalog, itemId);
-            if (!ch) return;
+            g_st.slotWeapons[wid] = cid;
+            req.sdkSlot = WS_CROSSHAIR_WEAPON;
+            req.weaponId = wid;
+            req.itemId = cid;
             req.relFile = ch->file;
-            if (req.slotName == "kill") {
-                req.sdkSlot = WS_CROSSHAIR_KILL;
-                g_st.slotKill = req.itemId;
-                prefKey = wsguns::kPrefSlotKill;
-                prefVal = req.itemId;
-            } else if (wsguns::IsWeaponSlotId(req.slotName)) {
-                req.sdkSlot = WS_CROSSHAIR_WEAPON;
-                req.weaponId = req.slotName;
-                g_st.slotWeapons[req.slotName] = req.itemId;
-                prefKey = wsguns::kPrefSlotWeapons;
-                prefVal = wsguns::SerializeWeaponMap(g_st.slotWeapons);
+            req.slotName = wid;
+            g_st.statusText = "Назначен прицел #" + cid;
+        }
+        wmapStr = wsguns::SerializeWeaponMap(g_st.slotWeapons);
+    }
+    SavePrefStr(host, wsguns::kPrefSlotWeapons, wmapStr);
+    if (removed) {
+        if (host && WS_HOST_HAS(host, crosshair_clear)) {
+            host->crosshair_clear(host, WS_CROSSHAIR_WEAPON, wid.c_str());
+        }
+    } else if (!req.relFile.empty()) {
+        PostTask(host, [host, req]() { ApplySlotWorker(host, req, /*allowDownload=*/true); });
+    }
+    PushUiState(host);
+}
+
+void ApplyCrosshairAllWeapons(const WsHostV1* host, std::string_view chId)
+{
+    if (!wsguns::IsValidCrosshairId(chId)) return;
+    std::string wmapStr;
+    std::vector<SlotApplyReq> reqs;
+    const std::string cid(chId);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_st.catalogLoaded) {
+            g_st.statusText = "Каталог ещё не загружен";
+            return;
+        }
+        const auto* ch = wsguns::FindCrosshair(g_st.catalog, cid);
+        if (!ch) return;
+        for (const auto& def : wsguns::kWeaponSlots) {
+            g_st.slotWeapons[def.id] = cid;
+            reqs.push_back(SlotApplyReq{WS_CROSSHAIR_WEAPON, def.id, cid, ch->file, def.id});
+        }
+        wmapStr = wsguns::SerializeWeaponMap(g_st.slotWeapons);
+        g_st.statusText = "Прицел #" + cid + " установлен на всё оружие";
+    }
+    SavePrefStr(host, wsguns::kPrefSlotWeapons, wmapStr);
+    PushUiState(host);
+    if (!reqs.empty()) {
+        PostTask(host, [host, reqs]() {
+            for (const auto& req : reqs) {
+                ApplySlotWorker(host, req, /*allowDownload=*/true);
+            }
+        });
+    }
+}
+
+void ClearCrosshairItem(const WsHostV1* host, std::string_view chId)
+{
+    if (!wsguns::IsValidCrosshairId(chId)) return;
+    std::vector<std::string> cleared;
+    std::string wmapStr;
+    const std::string cid(chId);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (auto it = g_st.slotWeapons.begin(); it != g_st.slotWeapons.end();) {
+            if (it->second == cid) {
+                cleared.push_back(it->first);
+                it = g_st.slotWeapons.erase(it);
             } else {
-                req.slotName = "default";
-                req.sdkSlot = WS_CROSSHAIR_DEFAULT;
-                g_st.slotDefault = req.itemId;
-                prefKey = wsguns::kPrefSlotDefault;
-                prefVal = req.itemId;
+                ++it;
             }
         }
-        g_st.statusText = "Выбран прицел #" + req.itemId;
+        wmapStr = wsguns::SerializeWeaponMap(g_st.slotWeapons);
+        g_st.statusText = cleared.empty() ? "Нечего снимать" : ("Прицел #" + cid + " снят со всех пушек");
     }
-    if (prefKey) SavePrefStr(host, prefKey, prefVal);
+    if (!cleared.empty()) {
+        SavePrefStr(host, wsguns::kPrefSlotWeapons, wmapStr);
+        if (host && WS_HOST_HAS(host, crosshair_clear)) {
+            for (const auto& wid : cleared) {
+                host->crosshair_clear(host, WS_CROSSHAIR_WEAPON, wid.c_str());
+            }
+        }
+    }
+    PushUiState(host);
+}
+
+void ApplySniperScope(const WsHostV1* host, std::string_view snId)
+{
+    if (!wsguns::IsValidCrosshairId(snId)) return;
+    SlotApplyReq req;
+    const std::string sid(snId);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_st.catalogLoaded) {
+            g_st.statusText = "Каталог ещё не загружен";
+            return;
+        }
+        const auto* sn = wsguns::FindSniper(g_st.catalog, sid);
+        if (!sn) return;
+        g_st.slotSniper = sid;
+        req.sdkSlot = WS_CROSSHAIR_SNIPER;
+        req.itemId = sid;
+        req.relFile = sn->file;
+        req.slotName = "sniper";
+        g_st.statusText = "Снайперский прицел «" + sn->name + "» установлен";
+    }
+    SavePrefStr(host, wsguns::kPrefSlotSniper, sid);
     PushUiState(host);
     PostTask(host, [host, req]() { ApplySlotWorker(host, req, /*allowDownload=*/true); });
 }
 
-void SelectSkinItem(const WsHostV1* host, std::string_view skinId)
+void ClearSniperScope(const WsHostV1* host)
 {
-    if (!wsguns::IsValidCrosshairId(skinId)) return;
-    SkinApplyReq req;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_st.slotSniper.clear();
+        g_st.statusText = "Снайперский прицел снят";
+    }
+    SavePrefStr(host, wsguns::kPrefSlotSniper, "");
+    if (host && WS_HOST_HAS(host, crosshair_clear)) {
+        host->crosshair_clear(host, WS_CROSSHAIR_SNIPER, nullptr);
+    }
+    PushUiState(host);
+}
+
+void ToggleSkinWeapon(const WsHostV1* host, std::string_view weaponName, std::string_view skinId)
+{
+    if (!wsguns::IsSkinWeaponName(weaponName) || !wsguns::IsValidCrosshairId(skinId)) return;
+    bool removed = false;
     std::string mapStr;
+    SkinApplyReq req;
+    const std::string wn(weaponName);
+    const std::string sid(skinId);
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_st.catalogLoaded || !g_st.catalog.hasSkins) {
             g_st.statusText = "Каталог скинов ещё не загружен";
             return;
         }
-        const auto* sk = wsguns::FindSkin(g_st.catalog, skinId);
+        const auto* sk = wsguns::FindSkin(g_st.catalog, sid);
         if (!sk) return;
-        req.weaponName = g_st.activeSkinWeapon;
-        if (!wsguns::IsSkinWeaponName(req.weaponName)) req.weaponName = "desert_eagle";
-        req.skinId = sk->id;
-        req.relFile = sk->file;
-        g_st.skinMap[req.weaponName] = req.skinId;
+        auto it = g_st.skinMap.find(wn);
+        if (it != g_st.skinMap.end() && it->second == sid) {
+            g_st.skinMap.erase(it);
+            removed = true;
+            g_st.statusText = "Скин «" + sk->name + "» снят с " + wn;
+        } else {
+            g_st.skinMap[wn] = sid;
+            req.weaponName = wn;
+            req.skinId = sid;
+            req.relFile = sk->file;
+            g_st.statusText = "Скин «" + sk->name + "» -> " + wn;
+        }
         mapStr = wsguns::SerializeSkinMap(g_st.skinMap);
-        g_st.statusText = "Скин «" + sk->name + "» -> " + req.weaponName;
+    }
+    SavePrefStr(host, wsguns::kPrefSkinMap, mapStr);
+    if (removed) {
+        if (host && WS_HOST_HAS(host, weapon_skin_clear)) {
+            host->weapon_skin_clear(host, wn.c_str());
+        }
+    } else if (!req.relFile.empty()) {
+        PostTask(host, [host, req]() { ApplySkinWorker(host, req, /*allowDownload=*/true); });
+    }
+    PushUiState(host);
+}
+
+void ApplySkinAllWeapons(const WsHostV1* host, std::string_view skinId)
+{
+    if (!wsguns::IsValidCrosshairId(skinId)) return;
+    std::string mapStr;
+    std::vector<SkinApplyReq> reqs;
+    const std::string sid(skinId);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_st.catalogLoaded || !g_st.catalog.hasSkins) {
+            g_st.statusText = "Каталог скинов ещё не загружен";
+            return;
+        }
+        const auto* sk = wsguns::FindSkin(g_st.catalog, sid);
+        if (!sk) return;
+        for (const auto& def : wsguns::kSkinWeapons) {
+            g_st.skinMap[def.id] = sid;
+            reqs.push_back(SkinApplyReq{def.id, sid, sk->file});
+        }
+        mapStr = wsguns::SerializeSkinMap(g_st.skinMap);
+        g_st.statusText = "Скин «" + sk->name + "» установлен на всё оружие";
     }
     SavePrefStr(host, wsguns::kPrefSkinMap, mapStr);
     PushUiState(host);
-    PostTask(host, [host, req]() { ApplySkinWorker(host, req, /*allowDownload=*/true); });
+    if (!reqs.empty()) {
+        PostTask(host, [host, reqs]() {
+            for (const auto& req : reqs) {
+                ApplySkinWorker(host, req, /*allowDownload=*/true);
+            }
+        });
+    }
+}
+
+void ClearSkinItem(const WsHostV1* host, std::string_view skinId)
+{
+    if (!wsguns::IsValidCrosshairId(skinId)) return;
+    std::vector<std::string> cleared;
+    std::string mapStr;
+    const std::string sid(skinId);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (auto it = g_st.skinMap.begin(); it != g_st.skinMap.end();) {
+            if (it->second == sid) {
+                cleared.push_back(it->first);
+                it = g_st.skinMap.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        mapStr = wsguns::SerializeSkinMap(g_st.skinMap);
+        g_st.statusText = cleared.empty() ? "Нечего снимать" : ("Скин #" + sid + " снят со всех пушек");
+    }
+    if (!cleared.empty()) {
+        SavePrefStr(host, wsguns::kPrefSkinMap, mapStr);
+        if (host && WS_HOST_HAS(host, weapon_skin_clear)) {
+            for (const auto& wn : cleared) {
+                host->weapon_skin_clear(host, wn.c_str());
+            }
+        }
+    }
+    PushUiState(host);
 }
 
 void OnPageEvent(const char* page_id, const char* event, const char* payload, void* /*user_data*/)
@@ -1200,6 +1319,17 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
         {
             std::lock_guard<std::mutex> lk(g_mu);
             g_st.mode = wsguns::SanitizeMode(pl);
+            g_st.pickerKind.clear();
+            g_st.pickerId.clear();
+        }
+        PushUiState(host);
+    } else if (ev == "ch_type") {
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_st.chType = wsguns::SanitizeChType(pl);
+            g_st.page = 0;
+            g_st.pickerKind.clear();
+            g_st.pickerId.clear();
         }
         PushUiState(host);
     } else if (ev == "toggle") {
@@ -1208,14 +1338,14 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
             std::lock_guard<std::mutex> lk(g_mu);
             next = !g_st.enabled;
         }
-        SetEnabled(host, next, /*syncSettings=*/true);
+        SetEnabled(host, next);
     } else if (ev == "toggle_skins") {
         bool next = true;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             next = !g_st.skinsEnabled;
         }
-        SetSkinsEnabled(host, next, /*syncSettings=*/true);
+        SetSkinsEnabled(host, next);
     } else if (ev == "size_dec" || ev == "size_inc") {
         int cur = wsguns::kDefaultSizePx;
         {
@@ -1223,7 +1353,7 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
             cur = g_st.sizePx;
         }
         const int delta = (ev == "size_inc") ? wsguns::kSizeStepPx : -wsguns::kSizeStepPx;
-        SetSizePx(host, static_cast<double>(cur + delta), /*syncSettings=*/true);
+        SetSizePx(host, static_cast<double>(cur + delta));
     } else if (ev == "bg") {
         const std::string clean = wsguns::SanitizeBg(pl);
         {
@@ -1232,29 +1362,6 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
         }
         SavePrefStr(host, wsguns::kPrefBg, clean);
         PushUiState(host);
-    } else if (ev == "slot") {
-        if (!wsguns::IsKnownSlotId(pl)) return;
-        {
-            std::lock_guard<std::mutex> lk(g_mu);
-            g_st.activeSlot = std::string(pl);
-            g_st.page = 0;
-        }
-        PushUiState(host);
-    } else if (ev == "skin_weapon") {
-        if (!wsguns::IsSkinWeaponName(pl)) return;
-        {
-            std::lock_guard<std::mutex> lk(g_mu);
-            g_st.activeSkinWeapon = std::string(pl);
-        }
-        PushUiState(host);
-    } else if (ev == "clear_slot") {
-        ClearActiveSlot(host);
-    } else if (ev == "clear_all") {
-        ClearAllSlots(host);
-    } else if (ev == "clear_skin") {
-        ClearActiveSkin(host);
-    } else if (ev == "clear_all_skins") {
-        ClearAllSkins(host);
     } else if (ev == "filter") {
         const std::string flt = wsguns::SanitizeFilter(pl);
         {
@@ -1263,57 +1370,118 @@ void OnPageEvent(const char* page_id, const char* event, const char* payload, vo
             g_st.page = 0;
         }
         PushUiState(host);
+    } else if (ev == "skin_filter") {
+        const std::string flt = wsguns::SanitizeFilter(pl);
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_st.skinFilter = flt;
+        }
+        PushUiState(host);
     } else if (ev == "page") {
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            if (g_st.mode == "skins") {
-                const size_t totalItems = g_st.catalog.skins.size();
-                constexpr size_t perPg = 12u;
-                const int maxPg = totalItems > 0u ? static_cast<int>((totalItems - 1u) / perPg) : 0;
-                if (pl == "first") g_st.skinPage = 0;
-                else if (pl == "prev") g_st.skinPage = std::max(0, g_st.skinPage - 1);
-                else if (pl == "next") g_st.skinPage = std::min(maxPg, g_st.skinPage + 1);
-                else if (pl == "last") g_st.skinPage = maxPg;
-            } else {
-                const bool isSn = (g_st.activeSlot == "sniper");
-                const size_t totalItems = isSn ? g_st.catalog.sniper.size() : g_st.catalog.crosshairs.size();
-                const size_t perPg = isSn ? 12u : 35u;
-                const int maxPg = totalItems > 0u ? static_cast<int>((totalItems - 1u) / perPg) : 0;
-                if (pl == "first") g_st.page = 0;
-                else if (pl == "prev") g_st.page = std::max(0, g_st.page - 1);
-                else if (pl == "next") g_st.page = std::min(maxPg, g_st.page + 1);
-                else if (pl == "last") g_st.page = maxPg;
-            }
+            const size_t totalItems = CountFilteredRegularCrosshairsLocked();
+            constexpr size_t perPg = wsguns::kCrosshairsPerPage;
+            const int maxPg = totalItems > 0u ? static_cast<int>((totalItems - 1u) / perPg) : 0;
+            if (pl == "first") g_st.page = 0;
+            else if (pl == "prev") g_st.page = std::max(0, g_st.page - 1);
+            else if (pl == "next") g_st.page = std::min(maxPg, g_st.page + 1);
+            else if (pl == "last") g_st.page = maxPg;
         }
         PushUiState(host);
-    } else if (ev == "select") {
-        SelectCrosshairItem(host, pl);
-    } else if (ev == "select_skin") {
-        SelectSkinItem(host, pl);
+    } else if (ev == "open_picker") {
+        std::string kind, id;
+        if (!wsguns::ParseTaggedId(pl, kind, id)) return;
+        const std::string cleanKind = wsguns::SanitizePickerKind(kind);
+        if (cleanKind != "ch" && cleanKind != "sk") return;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (!g_st.catalogLoaded) return;
+            const bool exists = (cleanKind == "ch") ? (wsguns::FindCrosshair(g_st.catalog, id) != nullptr)
+                                                    : (wsguns::FindSkin(g_st.catalog, id) != nullptr);
+            if (!exists) return;
+            g_st.pickerKind = cleanKind;
+            g_st.pickerId = std::move(id);
+        }
+        PushUiState(host);
+    } else if (ev == "toggle_sniper") {
+        bool alreadyActive = false;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            alreadyActive = (!pl.empty() && g_st.slotSniper == pl);
+        }
+        if (alreadyActive) {
+            ClearSniperScope(host);
+        } else {
+            ApplySniperScope(host, pl);
+        }
+    } else if (ev == "close_picker") {
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_st.pickerKind.clear();
+            g_st.pickerId.clear();
+        }
+        PushUiState(host);
     } else if (ev == "fav") {
+        std::string kind, id;
+        if (!wsguns::ParseTaggedId(pl, kind, id)) return;
+        const std::string cleanKind = wsguns::SanitizePickerKind(kind);
+        if (cleanKind.empty()) return;
+        const char* prefKey = wsguns::kPrefFavorites;
         std::string favStr;
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            wsguns::ToggleFavorite(g_st.favorites, pl);
-            favStr = wsguns::SerializeFavorites(g_st.favorites);
+            if (cleanKind == "sn") {
+                wsguns::ToggleFavorite(g_st.favSniper, id);
+                favStr = wsguns::SerializeFavorites(g_st.favSniper);
+                prefKey = wsguns::kPrefFavSniper;
+            } else if (cleanKind == "sk") {
+                wsguns::ToggleFavorite(g_st.favSkins, id);
+                favStr = wsguns::SerializeFavorites(g_st.favSkins);
+                prefKey = wsguns::kPrefFavSkins;
+            } else {
+                wsguns::ToggleFavorite(g_st.favorites, id);
+                favStr = wsguns::SerializeFavorites(g_st.favorites);
+                prefKey = wsguns::kPrefFavorites;
+            }
         }
-        SavePrefStr(host, wsguns::kPrefFavorites, favStr);
+        SavePrefStr(host, prefKey, favStr);
         PushUiState(host);
+    } else if (ev == "toggle_ch_weapon") {
+        std::string weaponId, chId;
+        if (wsguns::ParseTaggedId(pl, weaponId, chId)) {
+            ToggleCrosshairWeapon(host, weaponId, chId);
+        }
+    } else if (ev == "apply_ch_all") {
+        ApplyCrosshairAllWeapons(host, pl);
+    } else if (ev == "clear_ch_item") {
+        ClearCrosshairItem(host, pl);
+    } else if (ev == "apply_sniper") {
+        ApplySniperScope(host, pl);
+    } else if (ev == "clear_sniper") {
+        ClearSniperScope(host);
+    } else if (ev == "clear_all") {
+        ClearAllSlots(host);
+    } else if (ev == "toggle_skin_weapon") {
+        std::string weaponName, skinId;
+        if (wsguns::ParseTaggedId(pl, weaponName, skinId)) {
+            ToggleSkinWeapon(host, weaponName, skinId);
+        }
+    } else if (ev == "apply_skin_all") {
+        ApplySkinAllWeapons(host, pl);
+    } else if (ev == "clear_skin_item") {
+        ClearSkinItem(host, pl);
+    } else if (ev == "clear_all_skins") {
+        ClearAllSkins(host);
     }
 }
 
-void OnSettingsEvent(const char* control_id, double value, void* /*user_data*/)
+void OnSettingsEvent(const char* control_id, double /*value*/, void* /*user_data*/)
 {
     const WsHostV1* host = ActiveHost();
     if (!host || !control_id) return;
     const std::string_view cid(control_id);
-    if (cid == wsguns::kCtrlEnabled) {
-        SetEnabled(host, value != 0.0, /*syncSettings=*/false);
-    } else if (cid == wsguns::kCtrlSkinsEnabled) {
-        SetSkinsEnabled(host, value != 0.0, /*syncSettings=*/false);
-    } else if (cid == wsguns::kCtrlSize) {
-        SetSizePx(host, value, /*syncSettings=*/false);
-    } else if (cid == wsguns::kCtrlOpen) {
+    if (cid == wsguns::kCtrlOpen) {
         ShowSettingsModal(host);
     }
 }
@@ -1350,6 +1518,8 @@ void OnLifecycleEvent(uint32_t event, const char* payload, void* /*user_data*/)
             StopAtlasTimer(host);
             std::lock_guard<std::mutex> lk(g_mu);
             g_st.settingsOpen = false;
+            g_st.pickerKind.clear();
+            g_st.pickerId.clear();
             ResetQueuedAtlasStatesLocked();
         }
     } else if (event == WS_EV_WINDOW_OPEN) {
@@ -1397,12 +1567,12 @@ extern "C" __declspec(dllexport) uint32_t WorkshopPluginInit(const WsHostV1* hos
         }
     }
     const std::string bg = wsguns::SanitizeBg(ReadPrefStr(host, wsguns::kPrefBg));
-    const std::string defId = ReadPrefStr(host, wsguns::kPrefSlotDefault);
-    const std::string killId = ReadPrefStr(host, wsguns::kPrefSlotKill);
     const std::string sniperId = ReadPrefStr(host, wsguns::kPrefSlotSniper);
     const auto wmap = wsguns::ParseWeaponMap(ReadPrefStr(host, wsguns::kPrefSlotWeapons));
     const auto smap = wsguns::ParseSkinMap(ReadPrefStr(host, wsguns::kPrefSkinMap));
     const auto favs = wsguns::ParseFavorites(ReadPrefStr(host, wsguns::kPrefFavorites));
+    const auto favSn = wsguns::ParseFavorites(ReadPrefStr(host, wsguns::kPrefFavSniper));
+    const auto favSk = wsguns::ParseFavorites(ReadPrefStr(host, wsguns::kPrefFavSkins));
 
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -1412,12 +1582,12 @@ extern "C" __declspec(dllexport) uint32_t WorkshopPluginInit(const WsHostV1* hos
         g_st.skinsEnabled = skinsEnabled;
         g_st.sizePx = sizePx;
         g_st.bg = bg;
-        if (wsguns::IsValidCrosshairId(defId)) g_st.slotDefault = defId;
-        if (wsguns::IsValidCrosshairId(killId)) g_st.slotKill = killId;
         if (wsguns::IsValidCrosshairId(sniperId)) g_st.slotSniper = sniperId;
         g_st.slotWeapons = wmap;
         g_st.skinMap = smap;
         g_st.favorites = favs;
+        g_st.favSniper = favSn;
+        g_st.favSkins = favSk;
     }
 
     const std::string html = wsguns::SettingsPageHtml();
@@ -1435,21 +1605,18 @@ extern "C" __declspec(dllexport) uint32_t WorkshopPluginInit(const WsHostV1* hos
 
     g_host.store(host, std::memory_order_release);
 
-    if (WS_HOST_HAS(host, settings_add_toggle)) {
-        host->settings_add_toggle(host, wsguns::kCtrlEnabled, "Замена прицелов", enabled ? 1 : 0);
-        if (WS_HOST_HAS(host, weapon_skin_set)) {
-            host->settings_add_toggle(host, wsguns::kCtrlSkinsEnabled, "3D-скины оружия", skinsEnabled ? 1 : 0);
-        }
-    }
-    if (WS_HOST_HAS(host, settings_add_slider)) {
-        host->settings_add_slider(host, wsguns::kCtrlSize, "Размер прицела (px)",
-                                  wsguns::kMinSizePx, wsguns::kMaxSizePx, 2, sizePx);
-    }
     if (WS_HOST_HAS(host, settings_add_button)) {
         host->settings_add_button(host, wsguns::kCtrlOpen, "Каталог прицелов и скинов");
     }
     if (WS_HOST_HAS(host, settings_on_event)) {
         host->settings_on_event(host, OnSettingsEvent, nullptr);
+    }
+    if (WS_HOST_HAS(host, command_register_raw)) {
+        const uint32_t rc = host->command_register_raw(host, "/guns", OnCmdOpen, nullptr);
+        if (rc != WS_OK && WS_HOST_HAS(host, log)) {
+            const std::string msg = "command_register_raw(/guns) failed: " + std::to_string(rc);
+            host->log(host, WS_LOG_WARN, msg.c_str());
+        }
     }
     if (WS_HOST_HAS(host, command_register)) {
         host->command_register(host, "open", OnCmdOpen, nullptr);

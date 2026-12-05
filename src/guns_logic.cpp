@@ -128,7 +128,7 @@ bool IsWeaponSlotId(std::string_view slot)
 
 bool IsKnownSlotId(std::string_view slot)
 {
-    return slot == "default" || slot == "kill" || slot == "sniper" || IsWeaponSlotId(slot);
+    return slot == "sniper" || IsWeaponSlotId(slot);
 }
 
 bool IsSkinWeaponName(std::string_view name)
@@ -249,13 +249,40 @@ std::string SanitizeBg(std::string_view bg)
 std::string SanitizeFilter(std::string_view f)
 {
     if (f == "fav") return "fav";
-    if (f == "cached") return "cached";
+    if (f == "assigned") return "assigned";
     return "all";
 }
 
 std::string SanitizeMode(std::string_view mode)
 {
     return (mode == "skins") ? "skins" : "xhair";
+}
+
+std::string SanitizeChType(std::string_view t)
+{
+    return (t == "sniper") ? "sniper" : "regular";
+}
+
+std::string SanitizePickerKind(std::string_view k)
+{
+    if (k == "ch") return "ch";
+    if (k == "sn") return "sn";
+    if (k == "sk") return "sk";
+    return {};
+}
+
+bool ParseTaggedId(std::string_view payload, std::string& outKind, std::string& outId)
+{
+    outKind.clear();
+    outId.clear();
+    const size_t colon = payload.find(':');
+    if (colon == std::string_view::npos) return false;
+    const std::string_view kind = payload.substr(0u, colon);
+    const std::string_view id = payload.substr(colon + 1u);
+    if (!IsValidCrosshairId(kind) || !IsValidCrosshairId(id)) return false;
+    outKind.assign(kind);
+    outId.assign(id);
+    return true;
 }
 
 std::map<std::string, std::string> ParseWeaponMap(std::string_view text)
@@ -548,25 +575,27 @@ std::string BuildCatalogScript(const GunsCatalog& cat)
 
 std::string BuildStateScript(const UiStateSnapshot& st)
 {
+    const std::string pk = SanitizePickerKind(st.pickerKind);
+    const std::string pid = (!pk.empty() && IsValidCrosshairId(st.pickerId)) ? st.pickerId : std::string();
+
     std::string js = "try{if(window.__wsguns&&window.__wsguns.setState)window.__wsguns.setState({";
     js += "mode:\"" + EscapeJsString(SanitizeMode(st.mode)) + "\"";
+    js += ",cht:\"" + EscapeJsString(SanitizeChType(st.chType)) + "\"";
     js += ",en:" + std::string(st.enabled ? "1" : "0");
     js += ",sen:" + std::string(st.skinsEnabled ? "1" : "0");
     js += ",sz:" + std::to_string(SanitizeSizePx(st.sizePx));
     js += ",bg:\"" + EscapeJsString(SanitizeBg(st.bg)) + "\"";
-    js += ",slot:\"" + EscapeJsString(IsKnownSlotId(st.activeSlot) ? st.activeSlot : std::string_view("default")) + "\"";
-    js += ",sw:\"" + EscapeJsString(IsSkinWeaponName(st.activeSkinWeapon) ? st.activeSkinWeapon : std::string_view("desert_eagle")) + "\"";
     js += ",flt:\"" + EscapeJsString(SanitizeFilter(st.filter)) + "\"";
+    js += ",sflt:\"" + EscapeJsString(SanitizeFilter(st.skinFilter)) + "\"";
     js += ",pg:" + std::to_string(std::max(0, st.page));
-    js += ",spg:" + std::to_string(std::max(0, st.skinPage));
+    js += ",pk:\"" + EscapeJsString(pk) + "\"";
+    js += ",pid:\"" + EscapeJsString(pid) + "\"";
     js += ",st:\"" + EscapeJsString(st.statusText) + "\"";
     js += ",cat:" + std::string(st.catalogLoaded ? "1" : "0");
     js += ",ach:" + std::string(st.atlasCrosshairsReady ? "1" : "0");
     js += ",asn:" + std::string(st.atlasSniperReady ? "1" : "0");
     js += ",ask:" + std::string(st.atlasSkinsReady ? "1" : "0");
     js += ",busy:" + std::string(st.busy ? "1" : "0");
-    js += ",def:\"" + EscapeJsString(st.slotDefault) + "\"";
-    js += ",kill:\"" + EscapeJsString(st.slotKill) + "\"";
     js += ",snip:\"" + EscapeJsString(st.slotSniper) + "\"";
 
     js += ",w:{";
@@ -591,12 +620,10 @@ std::string BuildStateScript(const UiStateSnapshot& st)
 
     js += ",fav:";
     AppendJsonStrArray(js, st.favorites);
-    js += ",cch:";
-    AppendJsonStrArray(js, st.cachedCrosshairs);
-    js += ",csn:";
-    AppendJsonStrArray(js, st.cachedSnipers);
-    js += ",csk:";
-    AppendJsonStrArray(js, st.cachedSkins);
+    js += ",favs:";
+    AppendJsonStrArray(js, st.favSniper);
+    js += ",favk:";
+    AppendJsonStrArray(js, st.favSkins);
 
     js += "})}catch(e){}";
     return js;
