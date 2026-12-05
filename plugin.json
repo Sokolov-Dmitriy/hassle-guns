@@ -1,0 +1,34 @@
+{
+  "id": "sokolovds.guns",
+  "name": "Прицелы",
+  "version": "0.1.0",
+  "sdk_abi": 1,
+  "category": "ui",
+  "categories": ["ui", "utilities"],
+  "subtag": "Оружие",
+  "description": "Коллекция из 520 обычных и 12 снайперских прицелов с визуальным каталогом-превью, избранным, выбором размера (16..256 px), настройкой под конкретное оружие и докачкой PNG по необходимости с GitHub.",
+  "crosshair": true,
+  "requires": [],
+  "ui_slots": [],
+  "ui_modify": [],
+  "client_events": [],
+  "network_allowlist": ["raw.githubusercontent.com"],
+  "build": {
+    "std": "c++17",
+    "sources": [
+      "src/main.cpp",
+      "src/guns_logic.cpp"
+    ],
+    "include_dirs": ["src"],
+    "defines": [],
+    "deps": ["nlohmann_json"],
+    "win_libs": [],
+    "tests": ["tests/test_guns.cpp"],
+    "test_sources": ["src/guns_logic.cpp"],
+    "embed": [
+      "ui/guns_settings.css",
+      "ui/guns_settings.html",
+      "ui/guns_settings.js"
+    ]
+  }
+}
